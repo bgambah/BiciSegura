@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     # Usamos la imagen oficial de PostGIS
@@ -7,11 +5,11 @@ services:
     container_name: bicisegura_db
     restart: always
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=bici_admin
-      - POSTGRES_DB=bicisegura_db
+      - POSTGRES_USER=${DB_USER:-postgres}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-bici_admin}
+      - POSTGRES_DB=${DB_NAME:-bicisegura_db}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgis_data:/var/lib/postgresql/data
 

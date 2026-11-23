@@ -33,6 +33,12 @@ SECRET_KEY = os.environ.get(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DJANGO_DEBUG', 'True') == 'True'
 
+if not DEBUG:
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not os.environ.get('DJANGO_SECRET_KEY') or not os.environ.get('DB_PASSWORD'):
+        raise ImproperlyConfigured('Configura DJANGO_SECRET_KEY y DB_PASSWORD para ejecutar sin DEBUG.')
+
 # En producción: DJANGO_ALLOWED_HOSTS="midominio.com,www.midominio.com"
 ALLOWED_HOSTS = [
     h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',') if h.strip()
@@ -156,7 +162,7 @@ REST_FRAMEWORK = {
     # Con JWT, request.user queda identificado cuando el frontend envía
     # el header "Authorization: Bearer <token>".
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'core.authentication.SessionJWTAuthentication',
     ),
     # Por defecto: lectura pública, escritura solo con sesión iniciada.
     # Las vistas que declaren sus propios permission_classes lo sobrescriben.
@@ -168,30 +174,56 @@ REST_FRAMEWORK = {
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    'CHECK_REVOKE_TOKEN': True,
 }
 
 
 # CORS: orígenes del frontend (Vite)
 
-CORS_ALLOWED_ORIGINS = [
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-]
+CORS_ALLOWED_ORIGINS = os.environ.get(
+    'CORS_ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173' if DEBUG else '',
+).split(',') if DEBUG or os.environ.get('CORS_ALLOWED_ORIGINS') else []
+if not DEBUG:
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 
 # Configuración de librerías espaciales para Windows (Python 3.8+)
+
 if os.name == 'nt':
-    # Puedes definir OSGEO4W_ROOT en tu entorno para no dejar rutas personales en el código.
     base_osgeo = os.environ.get(
         'OSGEO4W_ROOT',
-        r'C:\Users\da412\AppData\Local\Programs\OSGeo4W',
+        r'C:\Users\JUAN\AppData\Local\Programs\OSGeo4W',
     )
 
-    os.add_dll_directory(rf'{base_osgeo}\bin')
-    os.environ['PROJ_LIB'] = rf'{base_osgeo}\share\proj'
-    os.environ['GDAL_DATA'] = rf'{base_osgeo}\share\gdal'
+    # Permitir que Python encuentre las DLL de OSGeo4W
+    osgeo_dll_directory = os.add_dll_directory(
+        rf'{base_osgeo}\bin'
+    )
 
-    # IMPORTANTE: Revisa en la carpeta bin qué número tiene el archivo gdal.dll
-    # y cámbialo aquí si no es gdal313.dll (ej. gdal312.dll)
+    os.environ['PROJ_LIB'] = rf'{base_osgeo}\share\proj'
+    os.environ['GDAL_DATA'] = rf'{base_osgeo}\apps\gdal\share\gdal'
+
     GDAL_LIBRARY_PATH = rf'{base_osgeo}\bin\gdal313.dll'
     GEOS_LIBRARY_PATH = rf'{base_osgeo}\bin\geos_c.dll'
+
+BICYCLE_ROUTING_URL = os.environ.get(
+    'BICYCLE_ROUTING_URL', 'https://routing.openstreetmap.de/routed-bike/route/v1/driving',
+)
+VALHALLA_ROUTE_URL = os.environ.get('VALHALLA_ROUTE_URL', '')
+ADDRESS_SEARCH_URL = os.environ.get('ADDRESS_SEARCH_URL', 'https://photon.komoot.io/api/')
+DISTRICT_ADDRESS_URL = os.environ.get(
+    'DISTRICT_ADDRESS_URL',
+    'https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/'
+    'Mapa_Referencia/Mapa_Referencia/MapServer/34/query',
+)
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', EMAIL_BACKEND)
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'localhost')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '25'))
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'False') == 'True'
+PASSWORD_RESET_TIMEOUT = 60 * 60
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'bicisegura@localhost')

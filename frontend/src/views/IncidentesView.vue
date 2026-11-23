@@ -10,6 +10,10 @@
         <option value="">Todos los tipos</option>
         <option v-for="t in TYPES" :key="t.v" :value="t.v">{{ t.l }}</option>
       </select>
+      <select v-model="severity" aria-label="Severidad" @change="loadReports">
+        <option value="">Cualquier severidad</option>
+        <option v-for="(name, value) in SEVERITY" :key="value" :value="value">{{ name }}</option>
+      </select>
       <select v-model="dias" @change="loadReports">
         <option value="">Cualquier fecha</option>
         <option value="1">Hoy</option>
@@ -27,25 +31,36 @@
             <p>{{ sel.description || 'Sin descripción' }}</p>
             <p class="muted">Reportado {{ new Date(sel.created_at).toLocaleString('es-CO') }}</p>
             <div class="row">
-              <button class="btn ghost sm" :class="{ chosen: sel.my_vote === 'confirm' }" :disabled="!logged || busy || wait > 0" @click="vote('confirm')">Sigue ocurriendo ({{ sel.confirmation_count }})</button>
-              <button class="btn ghost sm" :class="{ chosen: sel.my_vote === 'solve' }" :disabled="!logged || busy || wait > 0" @click="vote('solve')">Ya se solucionó ({{ sel.solved_count }})</button>
+              <button class="btn ghost sm" :class="{ chosen: sel.my_vote === 'confirm' }" :disabled="sel.is_mine || busy || wait > 0" @click="vote('confirm')">Sigue ocurriendo ({{ sel.confirmation_count }})</button>
+              <button class="btn ghost sm" :class="{ chosen: sel.my_vote === 'solve' }" :disabled="sel.is_mine || busy || wait > 0" @click="vote('solve')">Ya se solucionó ({{ sel.solved_count }})</button>
             </div>
-            <p v-if="!logged" class="muted">Inicia sesión para confirmar un incidente o marcarlo como solucionado.</p>
+            <p v-if="sel.is_mine" class="muted">Otros ciclistas pueden votar en tu reporte.</p>
             <p v-else-if="wait > 0" class="muted">
               {{ sel.my_vote ? `Votaste «${VOTE_LABEL[sel.my_vote]}».` : 'Ya votaste en este reporte.' }}
               Podrás votar de nuevo en {{ Math.ceil(wait / 60000) }} min.
             </p>
             <p v-else class="muted">Puedes votar una opción por hora en cada incidente.</p>
+            <form v-if="flagging" @submit.prevent="flagReport">
+              <label for="flag-reason">Motivo de la denuncia</label>
+              <textarea id="flag-reason" v-model.trim="flagReason" maxlength="250" rows="2" required />
+              <div class="row">
+                <button class="btn sm" :disabled="busy">Enviar denuncia</button>
+                <button type="button" class="btn ghost sm" @click="flagging = false">Cancelar</button>
+              </div>
+            </form>
+            <button v-else-if="!sel.is_mine" class="btn ghost sm" @click="flagging = true">Denunciar reporte</button>
+
           </div>
           <p v-else class="muted">{{ count }} incidentes activos. Toca un marcador para ver el detalle.</p>
           <router-link to="/reportar" class="btn">Reportar un incidente</router-link>
         </template>
-        <template v-else-if="tab === 'zonas'">
+        <template v-else-if="tab === 'zonas' || tab === 'heat'">
           <p class="muted">Las zonas en rojo son sectores con índice de seguridad bajo, calculado con los incidentes activos.</p>
           <p v-if="empty" class="muted">Por ahora no hay zonas inseguras. Cuando se acumulen reportes aparecerán aquí.</p>
         </template>
         <template v-else>
           <p class="muted">Los tramos en verde son ciclorrutas. Mueve el mapa para ver las de otra zona.</p>
+          <p class="muted"><a href="https://datosabiertos.bogota.gov.co/dataset/cicloruta-bogota-d-c" target="_blank" rel="noopener noreferrer">Fuente: IDU · Datos Abiertos Bogotá</a> · CC BY 4.0</p>
           <p v-if="empty" class="muted">No hay ciclorrutas registradas en esta zona del mapa.</p>
         </template>
       </div>
@@ -55,14 +70,16 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
 import { TYPES, SEVERITY, iconFor, createMap, L } from '../lib/map'
-import { api, errMsg, hasToken } from '../lib/api'
+import { api, errMsg } from '../lib/api'
 
-const TABS = { inc: 'Incidentes', zonas: 'Zonas inseguras', bici: 'Ciclorrutas' }
-const el = ref(null), tab = ref('inc'), tipo = ref(''), dias = ref('')
+const route = useRoute()
+const TABS = { inc: 'Incidentes', zonas: 'Zonas inseguras', heat: 'Calor', bici: 'Ciclorrutas' }
+const el = ref(null), tab = ref('inc'), tipo = ref(''), dias = ref(''), severity = ref('')
 const sel = ref(null), count = ref(0), busy = ref(false), msg = ref(''), empty = ref(false)
-const logged = hasToken()   // confirmar y solucionar exigen sesión
-let map, layer, timer, clock
+const flagging = ref(false), flagReason = ref('')
+let map, layer, timer, clock, revision = 0
 
 // Cada usuario vota una opción por hora en cada incidente: el servidor dice cuántos segundos faltan
 const VOTE_LABEL = { confirm: 'Sigue ocurriendo', solve: 'Ya se solucionó' }
@@ -75,14 +92,15 @@ const label = (v) => TYPES.find((t) => t.v === v)?.l || v
 function clear() {
   if (layer) { map.removeLayer(layer); layer = null }
   sel.value = null; msg.value = ''; empty.value = false
+  flagging.value = false; flagReason.value = ''
 }
 
 async function loadReports() {
-  const t = tab.value
+  const request = ++revision
   clear()
   try {
-    const { data } = await api.get('/reports/', { params: { type: tipo.value || undefined, days: dias.value || undefined } })
-    if (tab.value !== t) return   // la persona cambió de pestaña mientras cargaba
+    const { data } = await api.get('/reports/', { params: { type: tipo.value || undefined, days: dias.value || undefined, severity: severity.value || undefined } })
+    if (request !== revision) return
     const feats = data.features || []
     count.value = feats.length
     layer = L.geoJSON(feats, {
@@ -90,17 +108,20 @@ async function loadReports() {
       onEachFeature: (f, l) => l.on('click', () => {
         f.properties.id = f.id ?? f.properties.id
         sel.value = f.properties
+        flagging.value = false; flagReason.value = ''
         lock(f.properties.vote_wait_s)
         msg.value = ''
       })
     }).addTo(map)
-  } catch (e) { msg.value = errMsg(e) }
+  } catch (e) { if (request === revision) msg.value = errMsg(e) }
 }
 
 async function vote(kind) {
+  const id = sel.value.id
   busy.value = true; msg.value = ''
   try {
-    const { data } = await api.post(`/reports/${sel.value.id}/${kind}/`)
+    const { data } = await api.post(`/reports/${id}/${kind}/`)
+    if (sel.value?.id !== id) return
     if (data.properties.state !== 'active') {
       await loadReports()   // el incidente se resolvió: sale del mapa
       msg.value = 'Con tu voto el incidente quedó como solucionado.'
@@ -117,34 +138,51 @@ async function vote(kind) {
   }
 }
 
+async function flagReport() {
+  busy.value = true
+  msg.value = ''
+  try {
+    const { data } = await api.post('/reports/' + sel.value.id + '/flag/', { reason: flagReason.value })
+    msg.value = data.detail
+    flagReason.value = ''
+    flagging.value = false
+  } catch (e) {
+    msg.value = errMsg(e)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function loadZones() {
-  const t = tab.value
+  const request = ++revision
   clear()
   try {
-    const { data } = await api.get('/zones/unsafe/', { params: { threshold: 60 } })
-    if (tab.value !== t) return
+    const { data } = await api.get('/zones/unsafe/', { params: { heat: tab.value === 'heat' ? 1 : undefined } })
+    if (request !== revision) return
     const feats = data.features || []
     empty.value = !feats.length
     layer = L.geoJSON(feats, {
-      style: { color: '#f87171', weight: 1, fillColor: '#f87171', fillOpacity: 0.35 },
+      style: (f) => ({ color: '#f87171', weight: 1, fillColor: '#f87171',
+        fillOpacity: tab.value === 'heat' ? Math.min(0.85, 0.15 + f.properties.reports / 12) : 0.35 }),
       onEachFeature: (f, l) => {
         const i = f.properties?.safety_index ?? f.properties?.index
+        if (tab.value === 'heat') { l.bindPopup(f.properties.reports + ' incidentes recientes'); return }
         l.bindPopup(Number.isFinite(+i) && i !== null ? `Índice de seguridad: ${Math.round(+i)}` : 'Zona con índice de seguridad bajo')
       }
     }).addTo(map)
-  } catch (e) { msg.value = errMsg(e) }
+  } catch (e) { if (request === revision) msg.value = errMsg(e) }
 }
 
 async function loadBikeways() {
-  const t = tab.value
+  const request = ++revision
   clear()
   try {
     const { data } = await api.get('/bikeways/', { params: { bbox: map.getBounds().toBBoxString() } })
-    if (tab.value !== t) return
+    if (request !== revision) return
     const feats = data.features || []
     empty.value = !feats.length
     layer = L.geoJSON(feats, {
-      style: { color: '#34d399', weight: 4 },
+      style: { color: '#34d399', weight: 2, fillOpacity: 0.45 },
       onEachFeature: (f, l) => {
         if (!f.properties?.name) return
         const d = document.createElement('div')
@@ -152,18 +190,20 @@ async function loadBikeways() {
         l.bindPopup(d)
       }
     }).addTo(map)
-  } catch (e) { msg.value = errMsg(e) }
+  } catch (e) { if (request === revision) msg.value = errMsg(e) }
 }
 
 function setTab(k) {
   tab.value = k
   if (k === 'inc') loadReports()
-  else if (k === 'zonas') loadZones()
+  else if (k === 'zonas' || k === 'heat') loadZones()
   else loadBikeways()
 }
 
 onMounted(() => {
   map = createMap(el.value)
+  const lat = Number(route.query.lat), lng = Number(route.query.lng)
+  if (Number.isFinite(lat) && Number.isFinite(lng)) map.setView([lat, lng], 15)
   // En ciclorrutas se piden solo las del área visible
   map.on('moveend', () => {
     if (tab.value !== 'bici') return
@@ -173,7 +213,7 @@ onMounted(() => {
   clock = setInterval(() => { now.value = Date.now() }, 15000)
   loadReports()
 })
-onBeforeUnmount(() => { clearTimeout(timer); clearInterval(clock); map?.remove() })
+onBeforeUnmount(() => { ++revision; clearTimeout(timer); clearInterval(clock); map?.remove() })
 </script>
 
 <style scoped>

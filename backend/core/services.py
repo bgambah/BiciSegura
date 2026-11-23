@@ -1,23 +1,21 @@
-"""
-Lógica de rutas y seguridad de BiciSegura.
-
-IMPORTANTE: las rutas son trazados de prueba (una línea recta y dos en "L" entre
-origen y destino), no siguen las calles. Para rutas reales, reemplaza solo
-`candidate_paths` por una llamada a un motor como OSRM, OpenRouteService o pgRouting.
-El índice de seguridad y el porcentaje de ciclorruta sí se calculan con datos reales
-(reportes activos y ciclorrutas cargadas).
-
-Todas las coordenadas van como (lng, lat), el orden de GeoDjango.
-"""
+"""Planificación de rutas, cobertura de ciclorrutas y seguridad comunitaria."""
 import math
 
-SPEED_KMH = 15          # velocidad media supuesta en bicicleta
-NEAR_M = 100            # un incidente afecta la ruta si está a menos de esta distancia del trazado
-BIKEWAY_NEAR_M = 30     # un punto del trazado va "sobre" una ciclorruta si está a menos de esto
-ROUTE_PENALTY = 8       # puntos que resta a la ruta un incidente de peso 1 junto al trazado
+from django.contrib.gis.gdal import CoordTransform, SpatialReference
+from django.contrib.gis.geos import GeometryCollection, LineString, Point, Polygon
+
+from .providers import BicycleRoutingAdapter
+from .route_strategies import ROUTE_STRATEGIES
+from .report_lifecycle import active_reports, decay
+from .rules import (
+    BIKEWAY_BONUS, CONFIRMATION_THRESHOLD, HALF_LIFE, INCIDENT_TYPE, INFLUENCE_M,
+    REFERENCE_SPEED_KMH, SEVERITY, UNSAFE_THRESHOLD,
+)
+from django.utils import timezone
+
+BIKEWAY_NEAR_M = 8     # tolerancia entre las geometrías del IDU y OpenStreetMap
 ZONE_PENALTY = 10       # puntos que resta a una zona un incidente de peso 1
 CELL_DEG = 0.005        # tamaño de celda de las zonas: unos 550 m
-SEVERITY_WEIGHT = {'low': 1, 'medium': 2, 'high': 3}
 
 _COS = math.cos(math.radians(4.65))  # latitud de Bogotá, para pasar grados a metros
 
@@ -29,145 +27,132 @@ def _proj(lng, lat):
     return (lng * 111320.0 * _COS, lat * 110540.0)
 
 
-def _seg_dist(p, a, b):
-    """Distancia de un punto a un segmento."""
-    (px, py), (ax, ay), (bx, by) = p, a, b
-    dx, dy = bx - ax, by - ay
-    sq = dx * dx + dy * dy
-    t = 0.0 if sq == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / sq))
-    return math.hypot(px - ax - t * dx, py - ay - t * dy)
-
-
-def _length_m(coords):
-    pts = [_proj(*c) for c in coords]
-    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
-
-
-def _samples(coords, step=50):
-    """Puntos del trazado cada ~50 m."""
-    pts = [_proj(*c) for c in coords]
-    out = [pts[0]]
-    for a, b in zip(pts, pts[1:]):
-        n = max(1, math.ceil(math.dist(a, b) / step))
-        out += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(1, n + 1)]
-    return out
-
-
-# --------------------------------------------------------------------------
-# Datos desde la base (los imports van dentro para poder probar sin Django)
-# --------------------------------------------------------------------------
 def _bbox_polygon(bbox):
-    from django.contrib.gis.geos import Polygon
     poly = Polygon.from_bbox(bbox)
     poly.srid = 4326
     return poly
 
 
-def _load_reports(bbox=None):
-    """Reportes activos como (lng, lat, peso). El peso sube con la severidad."""
-    from .models import IncidentReport
-    qs = IncidentReport.objects.filter(state=IncidentReport.State.ACTIVE)
+def _load_reports(bbox=None, recent_only=False):
+    now = timezone.now()
+    qs = active_reports(now)
     if bbox:
         qs = qs.filter(location__within=_bbox_polygon(bbox))
+    if recent_only:
+        qs = qs.filter(created_at__gte=now - HALF_LIFE)
     return [
-        (p.x, p.y, SEVERITY_WEIGHT.get(sev, 1) * float(w))
-        for p, sev, w in qs.values_list('location', 'severity', 'current_weight')
+        (p.x, p.y, SEVERITY[severity] * INCIDENT_TYPE[kind] *
+         (1.5 if count >= CONFIRMATION_THRESHOLD else 1) * decay(confirmed_at or created, now))
+        for p, kind, severity, count, created, confirmed_at in qs.values_list(
+            'location', 'type', 'severity', 'confirmation_count', 'created_at', 'last_confirmed_at',
+        )
     ]
 
 
-def _load_bikeway_segments(bbox):
-    """Segmentos de ciclorruta del área, ya proyectados y con su caja para descartar rápido."""
+def _bikeway_coverage(bbox, paths, to_meters):
     from .models import Bikeway
-    t = BIKEWAY_NEAR_M
-    segs = []
-    for bw in Bikeway.objects.filter(path__intersects=_bbox_polygon(bbox)):
-        pts = [_proj(c[0], c[1]) for c in bw.path.coords]
-        for a, b in zip(pts, pts[1:]):
-            segs.append((a, b, min(a[0], b[0]) - t, max(a[0], b[0]) + t, min(a[1], b[1]) - t, max(a[1], b[1]) + t))
-    return segs
+
+    # The extra metre makes this broad-phase filter conservative, including
+    # around curves discretized by GEOS. The coverage itself still uses 8 m.
+    corridors = [path.buffer(BIKEWAY_NEAR_M + 1).prepared for path in paths]
+    nearby = []
+    geometries = Bikeway.objects.filter(path__intersects=_bbox_polygon(bbox)).values_list('path', flat=True)
+    for geometry in geometries.iterator(chunk_size=500):
+        geometry.transform(to_meters)
+        if any(corridor.intersects(geometry) for corridor in corridors):
+            nearby.append(geometry)
+    return GeometryCollection(nearby, srid=3116).buffer(BIKEWAY_NEAR_M) if nearby else None
 
 
-# --------------------------------------------------------------------------
-# Índices
-# --------------------------------------------------------------------------
-def _safety_index(coords, reports):
-    """0 (peligrosa) a 100 (segura): resta puntos por cada incidente a menos de NEAR_M del trazado."""
-    pts = [_proj(*c) for c in coords]
-    segs = list(zip(pts, pts[1:]))
-    penalty = 0.0
-    for lng, lat, weight in reports:
-        p = _proj(lng, lat)
-        if min(_seg_dist(p, a, b) for a, b in segs) <= NEAR_M:
-            penalty += weight * ROUTE_PENALTY
-    return max(0, round(100 - penalty))
+def route_distance_m(point, coords):
+    return LineString([_proj(*coord) for coord in coords]).distance(Point(*_proj(*point)))
 
 
-def _bikeway_pct(coords, segs):
-    """Porcentaje del trazado que va sobre una ciclorruta."""
-    if not segs:
+def _incident_spacing(point, start, end):
+    vx, vy = end[0] - start[0], end[1] - start[1]
+    dx, dy = point.x - start[0], point.y - start[1]
+    length2 = vx * vx + vy * vy
+    offset = min(1, max(0, (dx * vx + dy * vy) / length2))
+    return math.hypot(dx - offset * vx, dy - offset * vy)
+
+
+def _safety_index(path, reports, coverage):
+    """Índice de ruta ponderado por longitud de los tramos, sin contar giros como riesgo."""
+    nearby = [(point, weight) for point, weight in reports if path.distance(point) <= INFLUENCE_M]
+    if not nearby or not path.length:
+        return 100
+    weighted_score = 0.0
+    worst = 100.0
+    coords = path.coords
+    for start, end in zip(coords, coords[1:]):
+        length = math.dist(start, end)
+        if not length:
+            continue
+        # Divide bordes largos para que un incidente no penalice todo un tramo recto de la cartografía.
+        pieces = math.ceil(length / INFLUENCE_M)
+        dx, dy = (end[0] - start[0]) / pieces, (end[1] - start[1]) / pieces
+        for index in range(pieces):
+            a = (start[0] + dx * index, start[1] + dy * index)
+            b = (a[0] + dx, a[1] + dy)
+            penalty = sum(weight for point, weight in nearby if _incident_spacing(point, a, b) <= INFLUENCE_M)
+            bonus = 0
+            if penalty and coverage is not None:
+                bonus = BIKEWAY_BONUS * _bikeway_pct(LineString(a, b, srid=path.srid), coverage) / 100
+            score = max(0, min(100, 100 - penalty + bonus))
+            worst = min(worst, score)
+            weighted_score += score * length / pieces
+    # Un tramo peligroso sigue visible aunque el resto de la ruta sea largo.
+    return round(0.7 * weighted_score / path.length + 0.3 * worst)
+
+
+def _bikeway_pct(path, coverage):
+    """Estima la proporción por longitud, sin contar dos veces las franjas superpuestas."""
+    if coverage is None:
         return 0
-    samples = _samples(coords)
-    t = BIKEWAY_NEAR_M
-    hits = sum(
-        1 for p in samples
-        if any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 and _seg_dist(p, a, b) <= t for a, b, x0, x1, y0, y1 in segs)
-    )
-    return round(100 * hits / len(samples))
+    length = path.length
+    return min(100, round(100 * path.intersection(coverage).length / length)) if length else 0
 
 
-# --------------------------------------------------------------------------
-# Rutas
-# --------------------------------------------------------------------------
-def candidate_paths(origin, dest):
-    """TRAZADOS DE PRUEBA: una recta y dos en "L". Cambia solo esta función por un motor de rutas real."""
-    paths = [[origin, dest]]
-    for corner in ((origin[0], dest[1]), (dest[0], origin[1])):
-        paths.append([origin, corner, dest] if corner not in (origin, dest) else [origin, dest])
-    return paths
+def plan_routes(origin, dest, provider=None):
+    """Aplica cada estrategia a las rutas reales que devuelve el motor ciclista."""
+    from .models import Bikeway, Route
+
+    candidates = (provider or BicycleRoutingAdapter()).candidates(origin, dest)
+    points = [point for candidate in candidates for point in candidate['coords']]
+    lngs, lats = zip(*points)
+    pad = 0.002  # incluye incidentes próximos y diferencias de alineación
+    bbox = (min(lngs) - pad, min(lats) - pad, max(lngs) + pad, max(lats) + pad)
+    reports = _load_reports(bbox)
+    has_bikeways = Bikeway.objects.exists()
+    paths = [LineString(candidate['coords'], srid=4326) for candidate in candidates]
+    coverage = None
+    if has_bikeways or reports:
+        to_meters = CoordTransform(SpatialReference(4326), SpatialReference(3116))
+        for path in paths:
+            path.transform(to_meters)
+        if has_bikeways:
+            coverage = _bikeway_coverage(bbox, paths, to_meters)
+        reports = [(Point(lng, lat, srid=4326).transform(to_meters, clone=True), weight)
+                   for lng, lat, weight in reports]
+    scored = [
+        {
+            **candidate,
+            'safety_index': _safety_index(path, reports, coverage),
+            'duration_s': max(candidate['duration_s'], round(candidate['distance_m'] / (REFERENCE_SPEED_KMH / 3.6))),
+            'bikeway_pct': _bikeway_pct(path, coverage) if has_bikeways else None,
+        }
+        for candidate, path in zip(candidates, paths)
+    ]
+    winners = [(kind, min(scored, key=rank)) for kind, rank in ROUTE_STRATEGIES.items()]
+    preferred_paths = {id(candidate) for _, candidate in winners}
+    others = [(Route.Kind.OTHER, candidate) for candidate in scored if id(candidate) not in preferred_paths]
+    return winners + others
 
 
-def plan_routes(origin, dest, reports=None, bikeway_segs=None):
-    """
-    origin y dest son (lng, lat). Devuelve {'safest'|'fastest'|'bikeways': {...}} con
-    coords, distance_m, duration_s, safety_index y bikeway_pct. Cada tipo recibe un trazado distinto.
-    """
-    pad = 0.01  # ~1 km alrededor para buscar reportes y ciclorrutas
-    bbox = (min(origin[0], dest[0]) - pad, min(origin[1], dest[1]) - pad,
-            max(origin[0], dest[0]) + pad, max(origin[1], dest[1]) + pad)
-    if reports is None:
-        reports = _load_reports(bbox)
-    if bikeway_segs is None:
-        bikeway_segs = _load_bikeway_segments(bbox)
-
-    cands = []
-    for coords in candidate_paths(origin, dest):
-        dist = _length_m(coords)
-        cands.append({
-            'coords': coords,
-            'distance_m': round(dist),
-            'duration_s': round(dist / (SPEED_KMH / 3.6)),
-            'safety_index': _safety_index(coords, reports),
-            'bikeway_pct': _bikeway_pct(coords, bikeway_segs),
-        })
-
-    fastest = min(cands, key=lambda c: c['distance_m'])
-    rest = [c for c in cands if c is not fastest]
-    if rest[0]['bikeway_pct'] != rest[1]['bikeway_pct']:
-        bikeways = max(rest, key=lambda c: c['bikeway_pct'])
-        safest = next(c for c in rest if c is not bikeways)
-    else:
-        safest = max(rest, key=lambda c: c['safety_index'])
-        bikeways = next(c for c in rest if c is not safest)
-    return {'safest': safest, 'fastest': fastest, 'bikeways': bikeways}
-
-
-# --------------------------------------------------------------------------
-# Zonas inseguras
-# --------------------------------------------------------------------------
-def unsafe_zones(threshold=60, reports=None):
+def unsafe_zones(threshold=UNSAFE_THRESHOLD, reports=None, include_all=False):
     """GeoJSON con las celdas (~550 m) cuyo índice de seguridad es menor que `threshold`."""
     if reports is None:
-        reports = _load_reports()
+        reports = _load_reports(recent_only=include_all)
     cells = {}
     for lng, lat, weight in reports:
         c = cells.setdefault((math.floor(lng / CELL_DEG), math.floor(lat / CELL_DEG)), [0.0, 0])
@@ -176,7 +161,7 @@ def unsafe_zones(threshold=60, reports=None):
     features = []
     for (i, j), (weight, n) in cells.items():
         index = max(0, round(100 - weight * ZONE_PENALTY))
-        if index >= threshold:
+        if not include_all and index >= threshold:
             continue
         x0, y0 = round(i * CELL_DEG, 6), round(j * CELL_DEG, 6)
         x1, y1 = round(x0 + CELL_DEG, 6), round(y0 + CELL_DEG, 6)

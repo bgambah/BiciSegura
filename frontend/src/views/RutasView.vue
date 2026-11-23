@@ -4,17 +4,24 @@
     <p class="muted">Encuentra una ruta más segura por Bogotá.</p>
     <div class="split">
       <div class="card">
-        <label>Origen</label>
-        <input v-model="origen" placeholder="Escribe una dirección o toca el mapa" @focus="target = 'o'" @input="edit('o')" />
+        <AddressInput id="origin" label="Origen" :model-value="origen" :selected="!!pO"
+                      placeholder="Escribe una dirección o toca el mapa"
+                      @focus="target = 'o'" @update:model-value="text => edit('o', text)" @choose="item => choose('o', item)" />
         <button type="button" class="btn ghost sm" @click="locate">Usar mi ubicación</button>
-        <label>Destino</label>
-        <input v-model="destino" placeholder="Parque de la 93, Bogotá" @focus="target = 'd'" @input="edit('d')" />
+        <AddressInput id="destination" label="Destino" :model-value="destino" :selected="!!pD"
+                      placeholder="Parque de la 93, Bogotá"
+                      @focus="target = 'd'" @update:model-value="text => edit('d', text)" @choose="item => choose('d', item)" />
         <label>Preferencia de ruta</label>
         <div class="seg">
-          <button v-for="(l, k) in KINDS" :key="k" type="button" :class="{ on: pref === k }" @click="pref = k">{{ l }}</button>
+          <button v-for="(l, k) in KINDS" :key="k" type="button" :class="{ on: pref === k }" @click="pref = k; preferenceTouched = true">{{ l }}</button>
+        </div>
+        <div v-if="roadOptions">
+          <label class="row"><input v-model="avoidFastRoads" type="checkbox" style="width:auto" /> Priorizar vías tranquilas</label>
+          <label class="row"><input v-model="avoidUnpaved" type="checkbox" style="width:auto" /> Priorizar pavimento</label>
         </div>
         <p v-if="err" class="err">{{ err }}</p>
         <button class="btn" :disabled="busy" @click="search">{{ busy ? 'Buscando…' : 'Buscar rutas' }}</button>
+        <p class="muted small"><a href="https://datosabiertos.bogota.gov.co/dataset/placa-domiciliaria" target="_blank" rel="noopener noreferrer">Direcciones de Catastro Bogotá</a> · <a href="https://github.com/komoot/photon" target="_blank" rel="noopener noreferrer">Lugares de Photon / OpenStreetMap</a></p>
         <p class="muted">Toca el mapa para marcar el {{ target === 'o' ? 'origen' : 'destino' }}.</p>
       </div>
       <div ref="el" class="map"></div>
@@ -25,15 +32,18 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
+import AddressInput from '../components/AddressInput.vue'
 import { createMap, dot } from '../lib/map'
-import { api, errMsg, KINDS } from '../lib/api'
+import { api, errMsg, KINDS, searchRoutes } from '../lib/api'
 
 const router = useRouter()
 const el = ref(null)
 const origen = ref(''), destino = ref(''), pref = ref('safest')
 const pO = ref(null), pD = ref(null)   // coordenadas {lat, lng} de cada punto
 const target = ref('o')                // qué punto marca el próximo toque en el mapa
+const roadOptions = ref(false), avoidFastRoads = ref(false), avoidUnpaved = ref(false)
 const busy = ref(false), err = ref('')
+let preferenceTouched = false
 let map
 const pins = {}
 
@@ -45,8 +55,9 @@ function setPoint(which, lat, lng, text) {
 }
 
 // Si la persona vuelve a escribir, el punto anterior deja de valer
-function edit(which) {
-  if (which === 'o') pO.value = null; else pD.value = null
+function edit(which, text) {
+  if (which === 'o') { pO.value = null; origen.value = text }
+  else { pD.value = null; destino.value = text }
   pins[which]?.remove(); delete pins[which]
 }
 
@@ -63,28 +74,25 @@ function locate() {
   )
 }
 
-// Convierte una dirección en coordenadas con Nominatim (OpenStreetMap), limitado a Bogotá
-async function geocode(q) {
-  const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=co&bounded=1' +
-    '&viewbox=-74.25,4.85,-73.99,4.45&q=' + encodeURIComponent(q)
-  const d = await (await fetch(url)).json()
-  return d[0] ? { lat: +d[0].lat, lng: +d[0].lon } : null
+function choose(which, item) {
+  setPoint(which, item.lat, item.lng, item.label)
+  map.panTo([item.lat, item.lng])
+  if (which === 'o') target.value = 'd'
 }
 
 async function search() {
-  err.value = ''; busy.value = true
+  err.value = ''
+  if (!pO.value || !pD.value) {
+    const missing = !pO.value ? 'origen' : 'destino'
+    err.value = `Selecciona una sugerencia para el ${missing} o márcalo en el mapa.`
+    return
+  }
+  busy.value = true
   try {
-    for (const w of ['o', 'd']) {
-      if ((w === 'o' ? pO : pD).value) continue
-      const txt = (w === 'o' ? origen : destino).value.trim()
-      if (!txt) { err.value = `Marca el ${w === 'o' ? 'origen' : 'destino'} en el mapa o escribe una dirección.`; return }
-      const g = await geocode(txt)
-      if (!g) { err.value = `No encontramos "${txt}" en Bogotá. Prueba con otra dirección o márcala en el mapa.`; return }
-      setPoint(w, g.lat, g.lng, txt)
-    }
-    const { data } = await api.post('/routes/search/', { origin: pO.value, destination: pD.value, preference: pref.value })
-    const ids = (data.features || data).map((f) => f.id ?? f.properties?.id)
-    router.push({ path: '/elegir', query: { ids: ids.join(',') } })
+    const ids = await searchRoutes({ origin: pO.value, destination: pD.value, preference: pref.value,
+      origin_label: origen.value, destination_label: destino.value,
+      avoid_fast_roads: avoidFastRoads.value, avoid_unpaved: avoidUnpaved.value })
+    router.push({ path: '/elegir', query: { ids } })
   } catch (e) {
     err.value = errMsg(e)
   } finally {
@@ -94,6 +102,10 @@ async function search() {
 
 onMounted(() => {
   map = createMap(el.value)
+  api.get('/routes/capabilities/').then(({ data }) => { roadOptions.value = data.road_options }).catch(() => {})
+  api.get('/auth/me/').then(({ data }) => {
+    if (!preferenceTouched) pref.value = data.route_preference || 'safest'
+  }).catch(() => {})
   map.on('click', (e) => {
     setPoint(target.value, e.latlng.lat, e.latlng.lng, 'Punto en el mapa')
     if (target.value === 'o') target.value = 'd'
@@ -101,3 +113,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => map?.remove())
 </script>
+
+<style scoped>
+.split > .card{position:relative;z-index:2}
+.split > .map{z-index:1}
+</style>
