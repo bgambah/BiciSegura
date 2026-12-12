@@ -27,7 +27,8 @@ export function createMap(el, { fitRoute = false } = {}) {
   const map = L.map(el, { zoomControl: false, preferCanvas: true, fadeAnimation: !fitRoute })
   if (!fitRoute) map.setView([4.6097, -74.0817], 12)
   
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    referrerPolicy: 'strict-origin',
     maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map)
   
