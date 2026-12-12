@@ -360,7 +360,7 @@
     },
     "/routes/history/": {
       "get": {
-        "summary": "Listar búsquedas privadas recientes",
+        "summary": "Consultar las tres búsquedas más recientes",
         "responses": {
           "200": {
             "description": "Operación exitosa",
@@ -453,7 +453,20 @@
           "200": {
             "description": "Operación exitosa"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "recent",
+            "in": "query",
+            "description": "Usa 1 para mostrar los tres recorridos más recientes",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            }
+          }
+        ]
       },
       "post": {
         "summary": "Iniciar recorrido",
@@ -1148,6 +1161,37 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/routes/choices/": {
+      "get": {
+        "summary": "Reabrir alternativas privadas con métricas actualizadas",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "1,2,3"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alternativas ordenadas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ruta no disponible"
           }
         }
       }

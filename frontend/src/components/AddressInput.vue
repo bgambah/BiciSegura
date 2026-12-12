@@ -21,7 +21,7 @@
 
 <script setup>
 import { computed, ref, onBeforeUnmount } from 'vue'
-import { api, errMsg } from '../lib/api'
+import { api, cachedAddresses, errMsg } from '../lib/api'
 
 const props = defineProps({
   id: String, label: String, placeholder: String, modelValue: String, selected: Boolean
@@ -41,24 +41,36 @@ function close() {
   status.value = ''
 }
 
+function showResults(results) {
+  options.value = results
+  status.value = results.length ? '' : 'Sin coincidencias. Puedes marcar el punto en el mapa.'
+}
+
 function queue(text) {
   close()
-  open.value = true
-  const q = text.trim()
+  const q = (text || '').trim().replace(/\s+/gu, ' ')
   if (q.length < 3) return
+  open.value = true
+  const cached = cachedAddresses(q)
+  if (cached !== undefined) {
+    showResults(cached)
+    return
+  }
+  status.value = 'Buscando direcciones…'
   timer = setTimeout(async () => {
     const request = new AbortController()
     pending = request
-    status.value = 'Buscando direcciones…'
     try {
-      const { data } = await api.get('/addresses/suggest/', { params: { q }, signal: request.signal })
+      const { data } = await api.get('/addresses/suggest/', { params: { q }, signal: request.signal, timeout: 5500 })
       if (request.signal.aborted) return
-      options.value = data
-      status.value = data.length ? '' : 'Sin coincidencias. Puedes marcar el punto en el mapa.'
-    } catch (e) {
-      if (!request.signal.aborted) status.value = errMsg(e)
+      cachedAddresses(q, data)
+      showResults(data)
+    } catch (error) {
+      if (!request.signal.aborted) status.value = errMsg(error)
+    } finally {
+      if (pending === request) pending = undefined
     }
-  }, 350)
+  }, 220)
 }
 
 function focus() {
@@ -98,7 +110,7 @@ onBeforeUnmount(close)
 
 <style scoped>
 .address-input{position:relative}
-.address-status{margin:.3rem 0;font-size:.85rem}
+.address-status{position:absolute;z-index:9;top:100%;left:0;right:0;background:var(--card);padding:.5rem;margin:0;font-size:.85rem;pointer-events:none}
 .address-options{position:absolute;z-index:10;top:100%;left:0;right:0;margin:.1rem 0;padding:.3rem;list-style:none;max-height:18rem;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0006}
 .address-options li{padding:.65rem;border-radius:6px;cursor:pointer}
 .address-options li:hover,.address-options li[aria-selected=true]{background:var(--sel)}

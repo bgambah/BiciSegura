@@ -60,7 +60,11 @@
           <p v-else class="muted">{{ count }} incidentes activos. Toca un marcador para ver el detalle.</p>
           <router-link to="/reportar" class="btn">Reportar un incidente</router-link>
         </template>
-        <template v-else-if="tab === 'zonas' || tab === 'heat'">
+        <template v-else-if="tab === 'heat'">
+          <p class="muted">Las zonas más oscuras concentran más incidentes de los últimos 14 días.</p>
+          <p v-if="empty" class="muted">No hay incidentes recientes.</p>
+        </template>
+        <template v-else-if="tab === 'zonas'">
           <p class="muted">Las zonas en rojo son sectores con índice de seguridad bajo, calculado con los incidentes activos.</p>
           <p v-if="empty" class="muted">Por ahora no hay zonas inseguras. Cuando se acumulen reportes aparecerán aquí.</p>
         </template>
@@ -210,6 +214,7 @@ async function loadBikeways() {
 }
 
 function setTab(k) {
+  clearTimeout(timer)
   tab.value = k
   if (k === 'inc') loadReports()
   else if (k === 'zonas' || k === 'heat') loadZones()
@@ -218,6 +223,7 @@ function setTab(k) {
 
 onMounted(() => {
   map = createMap(el.value)
+  if (route.query.type === 'accident') tipo.value = ['accident']
   const lat = Number(route.query.lat), lng = Number(route.query.lng)
   if (Number.isFinite(lat) && Number.isFinite(lng)) map.setView([lat, lng], 15)
   // En ciclorrutas se piden solo las del área visible

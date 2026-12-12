@@ -24,7 +24,7 @@ export const iconFor = (t) =>
   L.icon({ iconUrl: ICONS[t] || fallback, iconSize: [32, 42], iconAnchor: [16, 42], popupAnchor: [0, -38] })
 
 export function createMap(el) {
-  const map = L.map(el, { zoomControl: false }).setView([4.6097, -74.0817], 12)
+  const map = L.map(el, { zoomControl: false, preferCanvas: true }).setView([4.6097, -74.0817], 12)
   
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'

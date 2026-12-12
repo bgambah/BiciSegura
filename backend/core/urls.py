@@ -6,7 +6,7 @@ from .moderation import AdminStatsView, ManagedUserViewSet, ModerationViewSet
 from .views import (
     AddressSuggestionsView,
     RegisterUserView, MeView, IncidentReportViewSet, TripViewSet,
-    RouteSearchView, RouteCapabilitiesView, RouteHistoryView, RouteFavoritesView, RouteDetailView, UnsafeZonesView, BikewayListView,
+    RouteSearchView, RouteCapabilitiesView, RouteHistoryView, RouteChoicesView, RouteFavoritesView, RouteDetailView, UnsafeZonesView, BikewayListView,
 )
 
 router = DefaultRouter()
@@ -32,6 +32,7 @@ urlpatterns = [
     
     path('routes/capabilities/', RouteCapabilitiesView.as_view(), name='route_capabilities'),
     path('routes/favorites/', RouteFavoritesView.as_view(), name='route_favorites'),
+    path('routes/choices/', RouteChoicesView.as_view(), name='route_choices'),
     path('routes/history/', RouteHistoryView.as_view(), name='route_history'),
     path('routes/search/', RouteSearchView.as_view(), name='route_search'),
     path('routes/<int:pk>/', RouteDetailView.as_view(), name='route_detail'),

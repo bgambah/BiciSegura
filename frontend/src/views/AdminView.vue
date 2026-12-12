@@ -4,6 +4,7 @@
     <p v-if="error" class="err" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
 
+    <p v-if="!stats && !error" role="status">Cargando estadísticas…</p>
     <template v-if="stats">
       <div class="seg" aria-label="Secciones de administración">
         <button v-for="(label, key) in SECTIONS" :key="key" :class="{ on: section === key }"
@@ -42,7 +43,7 @@
         <p v-if="!stats.hotspots.length" class="muted">Aún no hay concentraciones registradas.</p>
         <div v-else class="card">
           <div v-for="spot in stats.hotspots" :key="spot.lat + ',' + spot.lng" class="row admin-between">
-            <RouterLink :to="{path:'/incidentes', query:{lat:spot.lat, lng:spot.lng}}">{{ spot.lat }}, {{ spot.lng }}</RouterLink>
+            <RouterLink :to="{path:'/incidentes', query:{lat:spot.lat, lng:spot.lng, type:'accident'}}">{{ spot.lat }}, {{ spot.lng }}</RouterLink>
             <strong>{{ spot.total }} accidentes</strong>
           </div>
         </div>
@@ -181,6 +182,7 @@ function switchSection(key) {
   editing.value = null
   error.value = notice.value = ''
   if (key !== 'stats') loadRows(1)
+  else loadStats().catch((e) => { error.value = errMsg(e) })
 }
 
 function editReport(report) {

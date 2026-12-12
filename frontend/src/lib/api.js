@@ -42,6 +42,7 @@ api.interceptors.response.use((response) => response, async (error) => {
 })
 
 export function errMsg(error) {
+  if (error.code === 'ECONNABORTED') return 'La consulta tardó demasiado. Inténtalo de nuevo.'
   if (!error.response) return `No pudimos conectar con el servidor (${API}). Revisa que el backend esté corriendo.`
   const data = error.response.data
   if (typeof data?.detail === 'string') return data.detail
@@ -64,17 +65,42 @@ export const clockText = (s) =>
 export const tone = (i) => (i >= 70 ? 'ok' : i >= 40 ? 'warn' : 'bad')
 
 
+const addresses = new Map()
+let addressSession
+export function cachedAddresses(query, results) {
+  const session = localStorage.getItem('refreshToken') || localStorage.getItem('token')
+  if (session !== addressSession) {
+    addresses.clear()
+    addressSession = session
+  }
+  const key = query.toLowerCase()
+  if (results !== undefined) {
+    addresses.set(key, { results, expires: Date.now() + (results.length ? 180000 : 15000) })
+    if (addresses.size > 40) addresses.delete(addresses.keys().next().value)
+    return
+  }
+  const entry = addresses.get(key)
+  if (entry && entry.expires > Date.now()) return entry.results
+  addresses.delete(key)
+}
+
+let recentSearch
 const routeId = (feature) => String(feature.id ?? feature.properties?.id)
 
 export async function searchRoutes(query) {
   const { data } = await api.post('/routes/search/', query)
   const features = data.features || data
-  return features.map(routeId).join(',')
+  const ids = features.map(routeId).join(',')
+  recentSearch = { ids, features, token: localStorage.getItem('token'), at: Date.now() }
+  return ids
 }
 
 export async function loadRouteChoices(ids) {
-  return Promise.all(ids.split(',').filter(Boolean).map(async (id) => {
-    const { data } = await api.get('/routes/' + id + '/')
-    return { ...data, id }
-  }))
+  const initial = recentSearch
+  recentSearch = undefined
+  if (initial?.ids === ids && initial.token === localStorage.getItem('token') && Date.now() - initial.at < 15000) {
+    return initial.features
+  }
+  const { data } = await api.get('/routes/choices/', { params: { ids } })
+  return data.features
 }

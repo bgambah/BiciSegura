@@ -182,7 +182,7 @@ class Route(models.Model):
     path = models.LineStringField(srid=4326)
     distance_m = models.IntegerField()
     duration_s = models.IntegerField()
-    is_favorite = models.BooleanField(default=False)
+    is_favorite = models.BooleanField(default=False, db_default=False)
     safety_index = models.SmallIntegerField()   # 0 (peligrosa) a 100 (segura)
     bikeway_pct = models.SmallIntegerField(null=True, default=None)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='routes')

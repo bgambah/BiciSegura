@@ -6,7 +6,7 @@
       <input v-if="link" id="new-password" v-model="value" type="password" autocomplete="new-password" minlength="8" maxlength="128" required />
       <label v-else for="reset-email">Correo electrónico</label>
       <input v-if="!link" id="reset-email" v-model="value" type="email" autocomplete="email" required />
-      <button class="btn" :disabled="busy">{{ link ? 'Guardar contraseña' : 'Enviar enlace' }}</button>
+      <button class="btn" :disabled="busy">{{ busy ? 'Procesando…' : link ? 'Guardar contraseña' : 'Enviar enlace' }}</button>
     </form>
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
@@ -25,6 +25,7 @@ const link = typeof route.query.uid === 'string' && typeof route.query.token ===
 const value = ref(''), error = ref(''), message = ref(''), busy = ref(false)
 
 async function submit() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {

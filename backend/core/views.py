@@ -6,7 +6,7 @@ from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.geos import LineString, Point, Polygon
 from django.contrib.gis.measure import D
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 from rest_framework import viewsets, generics, permissions
 from rest_framework.decorators import action
@@ -228,11 +228,11 @@ class RouteCapabilitiesView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        return Response({'road_options': bool(settings.VALHALLA_ROUTE_URL)})
+        return Response({'road_options': bool(settings.VALHALLA_ROUTE_URL), 'preference': request.user.route_preference})
 
 
 def routing_adapter(options, user):
-    if settings.VALHALLA_ROUTE_URL:
+    if settings.VALHALLA_ROUTE_URL and any(options.values()):
         return ValhallaBicycleAdapter(
             avoid_fast_roads=options.get('avoid_fast_roads', False),
             avoid_unpaved=options.get('avoid_unpaved', False),
@@ -299,7 +299,8 @@ class RouteHistoryView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        searches = request.user.route_searches.prefetch_related('routes').order_by('-created_at', '-pk')[:20]
+        route_refs = Prefetch('routes', queryset=Route.objects.only('pk', 'search_id', 'kind'))
+        searches = request.user.route_searches.prefetch_related(route_refs).order_by('-created_at', '-pk')[:3]
         results = []
         for search in searches:
             routes = sorted(search.routes.all(), key=lambda r: (r.kind != search.preference, r.pk))
@@ -335,6 +336,25 @@ class AddressSuggestionsView(APIView):
             return Response({'detail': 'Las sugerencias no están disponibles. Marca el punto en el mapa.'}, status=503)
 
 
+def visible_routes(user):
+    return Route.objects.filter(Q(created_by=user) | Q(trips__user=user)).distinct()
+
+
+class RouteChoicesView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        parts = request.query_params.get('ids', '').split(',')
+        if len(parts) > 12 or any(not p.isascii() or not p.isdecimal() or len(p) > 18 for p in parts):
+            raise ValidationError({'detail': 'Identificadores de ruta inválidos.'})
+        ids = list(dict.fromkeys(map(int, parts)))
+        saved = {r.pk: r for r in visible_routes(request.user).filter(pk__in=ids)}
+        if len(saved) != len(ids):
+            return Response({'detail': 'Ruta no disponible.'}, status=404)
+        routes = refresh_route_metrics([saved[pk] for pk in ids])
+        return Response(RouteSerializer(routes, many=True).data)
+
+
 class RouteDetailView(generics.RetrieveAPIView):
     
     serializer_class = RouteSerializer
@@ -354,15 +374,16 @@ class RouteDetailView(generics.RetrieveAPIView):
         return Response({'is_favorite': favorite})
 
     def get_queryset(self):
-        user = self.request.user
-        return Route.objects.filter(Q(created_by=user) | Q(trips__user=user)).distinct()
+        return visible_routes(self.request.user)
 
 
 class RouteFavoritesView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        favorites = Route.objects.filter(created_by=request.user, is_favorite=True).select_related('search')
+        favorites = Route.objects.filter(created_by=request.user, is_favorite=True).select_related('search').only(
+            'id', 'kind', 'distance_m', 'search__origin_label', 'search__destination_label',
+        )
         return Response([
             {'id': route.pk, 'kind': route.kind, 'distance_m': route.distance_m,
              'origin_label': route.search.origin_label if route.search else '',
@@ -380,6 +401,8 @@ class TripViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset().filter(user=self.request.user)
+        if self.action == 'list' and self.request.query_params.get('recent') == '1':
+            return queryset.order_by('-started_at', '-pk')[:3]
         return queryset.select_for_update() if self.action == 'partial_update' else queryset
 
     @transaction.atomic

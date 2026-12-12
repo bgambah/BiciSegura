@@ -2,6 +2,7 @@
 import logging
 import math
 import re
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from threading import local
@@ -32,6 +33,12 @@ class NoMatchingCyclingRoute(NoCyclingRoute):
     pass
 
 
+@lru_cache(maxsize=1)
+def boundary_json():
+    path = Path(__file__).with_name('data') / 'bogota_boundary.geojson'
+    return json.dumps(json.loads(path.read_text(encoding='utf-8'))['geometry'])
+
+
 def inside_bogota(lng, lat):
     from django.contrib.gis.geos import GEOSGeometry, Point
 
@@ -39,9 +46,7 @@ def inside_bogota(lng, lat):
     if not (west <= lng <= east and south <= lat <= north):
         return False
     if not hasattr(_boundary_cache, 'geometry'):
-        path = Path(__file__).with_name('data') / 'bogota_boundary.geojson'
-        feature = json.loads(path.read_text(encoding='utf-8'))
-        _boundary_cache.geometry = GEOSGeometry(json.dumps(feature['geometry']), srid=4326).prepared
+        _boundary_cache.geometry = GEOSGeometry(boundary_json(), srid=4326).prepared
     return _boundary_cache.geometry.covers(Point(lng, lat, srid=4326))
 
 
@@ -150,7 +155,7 @@ class DistrictAddressAdapter:
             data = fetch_json(settings.DISTRICT_ADDRESS_URL, {
                 'where': where, 'outFields': 'PDONVIAL,PDOTEXTO',
                 'outSR': 4326, 'resultRecordCount': 18, 'f': 'geojson',
-            }, timeout=3)
+            }, timeout=2)
             suggestions = []
             seen = set()
             for feature in data['features']:
@@ -208,7 +213,7 @@ class AddressSearchAdapter:
             data = fetch_json(settings.ADDRESS_SEARCH_URL, {
                 'q': query, 'bbox': ','.join(map(str, BOGOTA_BOUNDS)),
                 'lat': 4.65, 'lon': -74.09, 'limit': 6,
-            }, timeout=3)
+            }, timeout=2)
             suggestions = []
             seen = set()
             for feature in data['features']:

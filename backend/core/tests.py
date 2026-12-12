@@ -301,6 +301,33 @@ class BiciSeguraFlows(TestCase):
         self.assertGreaterEqual(stats['routing_effectiveness']['mean_time_error_s'], 60)
         self.assertEqual(stats['hotspots'][0]['total'], 1)
 
+    @patch('core.providers.BicycleRoutingAdapter.candidates')
+    def test_three_recent_searches_keep_older_favorites_and_refresh_together(self, candidates):
+        candidates.return_value = [{'coords': [(-74.09, 4.61), (-74.07, 4.61)],
+                                    'distance_m': 2200, 'duration_s': 600}]
+        self.client.force_authenticate(self.owner)
+        query = {'origin': {'lat': 4.61, 'lng': -74.09}, 'destination': {'lat': 4.61, 'lng': -74.07}}
+        for i in range(4):
+            result = self.client.post('/api/routes/search/', {**query, 'origin_label': str(i)}, format='json')
+            pk = result.data['features'][0]['id']
+            self.client.post('/api/trips/', {'route': pk}, format='json')
+            if i == 0:
+                first = pk
+                self.client.patch(f'/api/routes/{pk}/', {'is_favorite': True}, format='json')
+        history = self.client.get('/api/routes/history/').data
+        self.assertEqual([item['origin_label'] for item in history], ['3', '2', '1'])
+        self.assertEqual(len(self.client.get('/api/trips/?recent=1').data), 3)
+        self.assertEqual(len(self.client.get('/api/trips/').data), 4)
+        self.assertEqual(self.client.get('/api/routes/favorites/').data[0]['id'], first)
+        ids = history[0]['route_ids']
+        params = {'ids': ','.join(map(str, ids))}
+        with patch('core.services._score_paths', return_value=[(75, None)]) as score:
+            choices = self.client.get('/api/routes/choices/', params).data['features']
+            self.assertEqual([item['id'] for item in choices], ids)
+            self.assertEqual(len(score.call_args.args[0]), 1)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get('/api/routes/choices/', params).status_code, 404)
+
     def test_polygon_import_keeps_previous_data_when_input_is_invalid(self):
         with TemporaryDirectory() as tmp:
             source = Path(tmp) / 'idugeo.json'

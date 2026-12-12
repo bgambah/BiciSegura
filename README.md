@@ -148,13 +148,13 @@ Las geometrías se guardan en **EPSG:4326**. GeoJSON usa `[longitud, latitud]`, 
 
 1. En `RutasView.vue` selecciona el origen y el destino. Puedes usar sugerencias, señalar un punto del mapa o usar el GPS para el origen. El componente de autocompletado espera una pausa al escribir y cancela peticiones anteriores para evitar que una respuesta atrasada sobrescriba la lista actual.
 2. `GET /api/addresses/suggest/` interpreta nomenclatura como `Calle 186 # 7-69`. Para direcciones estructuradas consulta Catastro si puede identificar la vía y la referencia cruzada. Para nombres de lugares o como respaldo usa Photon. Si una dirección completa solo tiene una sugerencia de respaldo, la interfaz la identifica como **ubicación aproximada**.
-3. `POST /api/routes/search/` comprueba que los puntos sean distintos y estén dentro del límite distrital incluido en el repositorio. Usa OSRM por defecto o Valhalla cuando está configurado. El perfil del ciclista ajusta la estimación de tiempo. Con Valhalla también se consideran el tipo de bicicleta, las pendientes y los filtros de vía que el ciclista seleccione.
+3. `POST /api/routes/search/` comprueba que los puntos sean distintos y estén dentro del límite distrital incluido en el repositorio. Usa OSRM en las búsquedas habituales y Valhalla cuando se activa un filtro de vía. El perfil del ciclista ajusta la estimación de tiempo. Con Valhalla también se consideran el tipo de bicicleta, las pendientes y los filtros de vía que el ciclista seleccione.
 4. `plan_routes` evalúa las alternativas con los incidentes activos y las ciclorrutas cercanas. Aplica tres estrategias para elegir las mejores por seguridad, tiempo y cobertura. Conserva también otras opciones viables cuando el proveedor las devuelve.
-5. Django guarda la búsqueda y sus alternativas en una transacción y devuelve una colección GeoJSON. La comparación, el historial y los favoritos abren las rutas por identificador. La API vuelve a calcular su seguridad y cobertura con los datos vigentes.
+5. Django guarda la búsqueda y sus alternativas en una transacción y devuelve una colección GeoJSON. La comparación inicial reutiliza las alternativas recién calculadas. El perfil muestra tres búsquedas y tres recorridos recientes, además de los favoritos. Al reabrirlos, la API actualiza la seguridad y la cobertura.
 
 ```mermaid
 flowchart TD
-    Puntos["Validar origen y destino"] --> Motor{"Valhalla configurado"}
+    Puntos["Validar origen y destino"] --> Motor{"Filtros de vía activos"}
     Motor -->|Sí| Valhalla["Solicitar trazados a Valhalla"]
     Motor -->|No| OSRM["Solicitar trazados a OSRM"]
     OSRM --> Evaluacion["Calcular métricas y elegir alternativas"]
@@ -233,7 +233,7 @@ Las rutas de esta sección son relativas a `/api`. El [contrato OpenAPI](docs/op
 | Recuperación | `POST /auth/password/reset/`, `POST /auth/password/reset/confirm/` | Público. La confirmación recibe `uid`, `token` y `password`. |
 | Sesión y perfil | `POST /auth/logout/`, `GET/PATCH/DELETE /auth/me/` | Cuenta autenticada. Para borrar una cuenta ciclista, envía `confirm: true` y `current_password`. |
 | Direcciones | `GET /addresses/suggest/?q=...` | Cuenta autenticada. Hasta seis sugerencias. |
-| Planificación | `GET /routes/capabilities/`, `POST /routes/search/`, `GET /routes/history/`, `GET /routes/favorites/`, `GET /routes/{id}/`, `PATCH /routes/{id}/` | Cuenta autenticada, con acceso privado a las rutas guardadas. |
+| Planificación | `GET /routes/capabilities/`, `POST /routes/search/`, `GET /routes/history/`, `GET /routes/choices/?ids=1,2,3`, `GET /routes/favorites/`, `GET /routes/{id}/`, `PATCH /routes/{id}/` | Cuenta autenticada, con acceso privado a las rutas guardadas. |
 | Recorridos | `GET/POST /trips/`, `GET/PATCH /trips/{id}/`, `POST /trips/{id}/reroute/` | Cuenta autenticada, con acceso privado a sus recorridos. |
 | Reportes | `GET/POST /reports/`, `GET /reports/mine/`, `GET/PUT/PATCH/DELETE /reports/{id}/` | Cuenta autenticada. El autor puede modificar o borrar su reporte si el estado lo permite. |
 | Acciones sobre reportes | `POST /reports/{id}/confirm/`, `POST /reports/{id}/solve/`, `POST /reports/{id}/flag/` | Cuenta autenticada, sobre reportes ajenos. La denuncia recibe `reason`. |
@@ -290,7 +290,7 @@ Las variables se leen en [settings.py](backend/bicisegura_api/settings.py) y [ma
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Conexión a PostgreSQL. En el modo manual, Django espera `localhost:5433` por defecto. En Compose conecta al servicio `db:5432`. El nombre y las credenciales locales deben coincidir con el Compose base. |
 | `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` | Configuración de Django. Con `DJANGO_DEBUG=False` se requieren una clave de Django y contraseña de base explícitas. Configura los hosts, los orígenes y el servicio HTTPS del entorno. |
 | `OSGEO4W_ROOT` | Ubicación de las bibliotecas geográficas de Django cuando se ejecuta directamente en Windows. |
-| `BICYCLE_ROUTING_URL`, `VALHALLA_ROUTE_URL` | URLs de los motores ciclistas. La segunda se deja vacía por defecto. Al configurar el endpoint `/route` se habilitan los filtros de vía. La misma instancia debe exponer `/trace_attributes`. |
+| `BICYCLE_ROUTING_URL`, `VALHALLA_ROUTE_URL` | URLs de los motores ciclistas. En desarrollo, los filtros avanzados usan el servidor público de demostración de Valhalla. Para deshabilitarlos, define la segunda variable como cadena vacía. Al configurar el endpoint `/route` se habilitan los filtros de vía. La misma instancia debe exponer `/trace_attributes`. |
 | `ADDRESS_SEARCH_URL`, `DISTRICT_ADDRESS_URL` | URLs de Photon y de la capa de consulta de Catastro. |
 | `FRONTEND_URL`, `VITE_API_URL` | La primera se usa en los enlaces de recuperación. La segunda determina a qué URL llama Vue. Docker compila el frontend con `VITE_API_URL=/api`. |
 | `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | Envío de mensajes de recuperación. La configuración local escribe el mensaje en la consola de Django. Para enviar correo real, configura `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` y los datos del servidor SMTP en el entorno. El Compose completo recibe estas variables. |

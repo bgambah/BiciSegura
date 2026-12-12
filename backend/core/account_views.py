@@ -1,4 +1,6 @@
+import logging
 from datetime import UTC, datetime
+from smtplib import SMTPException
 from django.contrib.auth.hashers import make_password
 from django.utils import timezone
 from .authentication import require_active_session, session_key
@@ -46,9 +48,12 @@ class PasswordResetRequestView(APIView):
                 'token': default_token_generator.make_token(user),
             })
             url = f'{settings.FRONTEND_URL}/restablecer?{params}'
-            send_mail('Restablece tu contraseña de BiciSegura',
-                      f'Abre este enlace para crear una contraseña nueva: {url}',
-                      settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=True)
+            try:
+                send_mail('Restablece tu contraseña de BiciSegura',
+                          f'El enlace es válido por una hora. Abre este enlace para crear una contraseña nueva: {url}',
+                          settings.DEFAULT_FROM_EMAIL, [user.email])
+            except (SMTPException, OSError) as exc:
+                logging.getLogger(__name__).error('Error al enviar el correo de recuperación: %s', type(exc).__name__)
         return Response({'detail': 'Si existe una cuenta activa con ese correo, recibirás un enlace.'})
 
 

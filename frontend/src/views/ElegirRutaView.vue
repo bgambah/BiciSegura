@@ -3,6 +3,7 @@
     <h1>Elige tu ruta</h1>
     <p class="muted">Compara las opciones y decide cómo pedalear.</p>
     <p v-if="err" class="err">{{ err }} <router-link to="/">Volver a buscar</router-link></p>
+    <p v-if="!err && !routes.length" role="status">Cargando alternativas…</p>
     <div class="split">
       <div>
         <button v-for="(r, i) in routes" :key="r.id" class="card rcard" :class="{ on: i === cur }" @click="pick(i)">
@@ -42,6 +43,7 @@ import { api, errMsg, KINDS, kmText, minText, tone, loadRouteChoices } from '../
 const route = useRoute(), router = useRouter()
 const el = ref(null), routes = ref([]), cur = ref(0)
 const err = ref(''), startErr = ref(''), busy = ref(false)
+let layerTimer
 let map, lines = [], disposed = false, bikewayLayer, bikewayRequest = 0, heatLayer, heatRequest = 0
 const bikewaysVisible = ref(false), layerNotice = ref('')
 const heatVisible = ref(false), heatNotice = ref('')
@@ -51,7 +53,6 @@ const COLORS = { safest: '#34d399', fastest: '#fbbf24', bikeways: '#a78bfa' }
 const toLatLng = (coords) => coords.map(([lng, lat]) => [lat, lng])
 
 function draw() {
-  lines.forEach((l) => l.remove()); lines = []
   routes.value.forEach((r, i) => {
     const sel = i === cur.value
     const line = L.polyline(toLatLng(r.geometry.coordinates), {
@@ -64,9 +65,10 @@ function draw() {
 }
 
 function pick(i) {
+  lines[cur.value].setStyle({ weight: 4, opacity: 0.45 })
   cur.value = i
-  draw()
-  map.fitBounds(lines[i].getBounds(), { padding: [30, 30] })
+  lines[i].setStyle({ weight: 7, opacity: 1 }).bringToFront()
+  map.fitBounds(lines[i].getBounds(), { padding: [30, 30], animate: false })
 }
 
 async function loadBikeways() {
@@ -110,12 +112,15 @@ async function loadHeat() {
 
 async function toggleFavorite() {
   const selected = routes.value[cur.value]
+  const previous = selected.p.is_favorite
+  selected.p.is_favorite = !previous
   favoriteBusy.value = true
   favoriteError.value = ''
   try {
-    const { data } = await api.patch(`/routes/${selected.id}/`, { is_favorite: !selected.p.is_favorite })
+    const { data } = await api.patch(`/routes/${selected.id}/`, { is_favorite: selected.p.is_favorite })
     selected.p.is_favorite = data.is_favorite
   } catch (error) {
+    selected.p.is_favorite = previous
     favoriteError.value = errMsg(error)
   } finally {
     favoriteBusy.value = false
@@ -126,7 +131,7 @@ async function start() {
   busy.value = true; startErr.value = ''
   try {
     const { data } = await api.post('/trips/', { route: routes.value[cur.value].id })
-    router.push(`/recorrido/${data.id}`)
+    await router.push(`/recorrido/${data.id}`)
   } catch (e) {
     startErr.value = errMsg(e)
   } finally {
@@ -137,8 +142,11 @@ async function start() {
 onMounted(async () => {
   map = createMap(el.value)
   map.on('moveend', () => {
-    if (bikewaysVisible.value) loadBikeways()
-    if (heatVisible.value) loadHeat()
+    clearTimeout(layerTimer)
+    layerTimer = setTimeout(() => {
+      if (bikewaysVisible.value) loadBikeways()
+      if (heatVisible.value) loadHeat()
+    }, 180)
   })
   const ids = String(route.query.ids || '')
   if (!ids) { err.value = 'No hay rutas para mostrar.'; return }
@@ -158,7 +166,8 @@ onMounted(async () => {
   const c = routes.value[0].geometry.coordinates
   const [a, b] = [c[0], c[c.length - 1]]
   dot(map, [a[1], a[0]], '#34d399'); dot(map, [b[1], b[0]], '#8b5cf6')
+  draw()
   pick(0)
 })
-onBeforeUnmount(() => { disposed = true; map?.remove() })
+onBeforeUnmount(() => { disposed = true; clearTimeout(layerTimer); map?.remove() })
 </script>

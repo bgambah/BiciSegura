@@ -9,7 +9,7 @@
         <AddressInput id="origin" label="Origen" :model-value="origen" :selected="!!pO"
                       placeholder="Escribe una dirección o toca el mapa"
                       @focus="target = 'o'" @update:model-value="text => edit('o', text)" @choose="item => choose('o', item)" />
-        <button type="button" class="btn ghost sm" @click="locate">Usar mi ubicación</button>
+        <button type="button" class="btn ghost sm" :disabled="locating" @click="locate">{{ locating ? 'Obteniendo ubicación…' : 'Usar mi ubicación' }}</button>
         <AddressInput id="destination" label="Destino" :model-value="destino" :selected="!!pD"
                       placeholder="Parque de la 93, Bogotá"
                       @focus="target = 'd'" @update:model-value="text => edit('d', text)" @choose="item => choose('d', item)" />
@@ -18,6 +18,7 @@
           <button v-for="(l, k) in KINDS" :key="k" type="button" :class="{ on: pref === k }" @click="pref = k; preferenceTouched = true">{{ l }}</button>
         </div>
         <div v-if="roadOptions">
+          <p class="muted">Al activar estos filtros se consultan los tramos en Valhalla.</p>
           <label class="row"><input v-model="avoidFastRoads" type="checkbox" style="width:auto" /> Evitar vías rápidas</label>
           <label class="row"><input v-model="avoidUnpaved" type="checkbox" style="width:auto" /> Evitar vías sin pavimentar</label>
         </div>
@@ -46,20 +47,22 @@ const pO = ref(null), pD = ref(null)
 const target = ref('o')                
 const roadOptions = ref(null), avoidFastRoads = ref(false), avoidUnpaved = ref(false)
 const busy = ref(false), err = ref('')
+const locating = ref(false)
+let gpsRequest = 0
 let preferenceTouched = false
 let map
 const pins = {}
 
 function setPoint(which, lat, lng, text) {
   const color = which === 'o' ? '#34d399' : '#8b5cf6'
-  if (which === 'o') { pO.value = { lat, lng }; origen.value = text } else { pD.value = { lat, lng }; destino.value = text }
+  if (which === 'o') { ++gpsRequest; locating.value = false; pO.value = { lat, lng }; origen.value = text } else { pD.value = { lat, lng }; destino.value = text }
   if (pins[which]) pins[which].setLatLng([lat, lng])
   else pins[which] = dot(map, [lat, lng], color)
 }
 
 
 function edit(which, text) {
-  if (which === 'o') { pO.value = null; origen.value = text }
+  if (which === 'o') { ++gpsRequest; locating.value = false; pO.value = null; origen.value = text }
   else { pD.value = null; destino.value = text }
   pins[which]?.remove(); delete pins[which]
 }
@@ -67,13 +70,21 @@ function edit(which, text) {
 function locate() {
   err.value = ''
   if (!navigator.geolocation) { err.value = 'Tu navegador no permite obtener la ubicación. Márcala en el mapa.'; return }
+  const request = ++gpsRequest
+  locating.value = true
   navigator.geolocation.getCurrentPosition(
     (p) => {
+      if (request !== gpsRequest) return
       setPoint('o', p.coords.latitude, p.coords.longitude, 'Mi ubicación actual')
       map.setView([p.coords.latitude, p.coords.longitude], 14)
       target.value = 'd'
     },
-    () => (err.value = 'No pudimos obtener tu ubicación. Márcala en el mapa.')
+    () => {
+      if (request !== gpsRequest) return
+      locating.value = false
+      err.value = 'No pudimos obtener tu ubicación. Márcala en el mapa.'
+    },
+    { timeout: 10000, maximumAge: 10000 }
   )
 }
 
@@ -84,6 +95,7 @@ function choose(which, item) {
 }
 
 async function search() {
+  if (busy.value) return
   err.value = ''
   if (!pO.value || !pD.value) {
     const missing = !pO.value ? 'origen' : 'destino'
@@ -95,7 +107,7 @@ async function search() {
     const ids = await searchRoutes({ origin: pO.value, destination: pD.value, preference: pref.value,
       origin_label: origen.value, destination_label: destino.value,
       avoid_fast_roads: avoidFastRoads.value, avoid_unpaved: avoidUnpaved.value })
-    router.push({ path: '/elegir', query: { ids } })
+    await router.push({ path: '/elegir', query: { ids } })
   } catch (e) {
     err.value = errMsg(e)
   } finally {
@@ -105,16 +117,16 @@ async function search() {
 
 onMounted(() => {
   map = createMap(el.value)
-  api.get('/routes/capabilities/').then(({ data }) => { roadOptions.value = data.road_options }).catch(() => {})
-  api.get('/auth/me/').then(({ data }) => {
-    if (!preferenceTouched) pref.value = data.route_preference || 'safest'
-  }).catch(() => {})
+  api.get('/routes/capabilities/').then(({ data }) => {
+    roadOptions.value = data.road_options
+    if (!preferenceTouched) pref.value = data.preference || 'safest'
+  }).catch(() => { roadOptions.value = false })
   map.on('click', (e) => {
     setPoint(target.value, e.latlng.lat, e.latlng.lng, 'Punto en el mapa')
     if (target.value === 'o') target.value = 'd'
   })
 })
-onBeforeUnmount(() => map?.remove())
+onBeforeUnmount(() => { ++gpsRequest; map?.remove() })
 </script>
 
 <style scoped>

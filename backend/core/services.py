@@ -67,7 +67,7 @@ def route_distance_m(point, coords):
 
 def _incident_spacing(point, start, end):
     vx, vy = end[0] - start[0], end[1] - start[1]
-    dx, dy = point.x - start[0], point.y - start[1]
+    dx, dy = point[0] - start[0], point[1] - start[1]
     length2 = vx * vx + vy * vy
     offset = min(1, max(0, (dx * vx + dy * vy) / length2))
     return math.hypot(dx - offset * vx, dy - offset * vy)
@@ -75,7 +75,7 @@ def _incident_spacing(point, start, end):
 
 def _safety_index(path, reports, coverage):
     """Índice de ruta ponderado por longitud de los tramos, sin contar giros como riesgo."""
-    nearby = [(point, weight) for point, weight in reports if path.distance(point) <= INFLUENCE_M]
+    nearby = [(point.coords, weight) for point, weight in reports if path.distance(point) <= INFLUENCE_M]
     if not nearby or not path.length:
         return 100
     weighted_score = 0.0
@@ -90,7 +90,11 @@ def _safety_index(path, reports, coverage):
         for index in range(pieces):
             a = (start[0] + dx * index, start[1] + dy * index)
             b = (a[0] + dx, a[1] + dy)
-            penalty = sum(weight for point, weight in nearby if _incident_spacing(point, a, b) <= INFLUENCE_M)
+            xmin, xmax = min(a[0], b[0]) - INFLUENCE_M, max(a[0], b[0]) + INFLUENCE_M
+            ymin, ymax = min(a[1], b[1]) - INFLUENCE_M, max(a[1], b[1]) + INFLUENCE_M
+            penalty = sum(weight for point, weight in nearby
+                          if xmin <= point[0] <= xmax and ymin <= point[1] <= ymax
+                          and _incident_spacing(point, a, b) <= INFLUENCE_M)
             bonus = 0
             if penalty and coverage is not None:
                 bonus = BIKEWAY_BONUS * _bikeway_pct(LineString(a, b, srid=path.srid), coverage) / 100
@@ -133,11 +137,15 @@ def _score_paths(candidates):
 
 
 def refresh_route_metrics(routes):
-    if routes:
-        scores = _score_paths([{'coords': route.path.coords} for route in routes])
-        for route, (safety, coverage) in zip(routes, scores):
-            route.safety_index = safety
-            route.bikeway_pct = coverage
+    grouped = {}
+    for route in routes:
+        grouped.setdefault(route.path.coords, []).append(route)
+    if grouped:
+        scores = _score_paths([{'coords': coords} for coords in grouped])
+        for same_path, (safety, coverage) in zip(grouped.values(), scores):
+            for route in same_path:
+                route.safety_index = safety
+                route.bikeway_pct = coverage
     return routes
 
 

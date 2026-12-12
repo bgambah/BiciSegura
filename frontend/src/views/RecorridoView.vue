@@ -182,7 +182,7 @@ async function loadHazards() {
       const incoming = hazards.value.filter((hazard) => !seenHazards.has(hazard.id))
       if (incoming.length) {
         hazardNotice.value = incoming.map((hazard) => `${hazard.label} a ${hazard.dist} m`).join(' · ')
-      } else if (!hazards.value.length) hazardNotice.value = ''
+      } else hazardNotice.value = ''
       seenHazards.clear()
       hazards.value.forEach((hazard) => seenHazards.add(hazard.id))
       notifyHazards()
@@ -261,7 +261,6 @@ function onPos(p) {
   checkDeviation(p)
 }
 
-// Sin GPS se usa el inicio de la ruta como referencia
 function noGps() {
   if (disposed || trip.value?.status !== 'active') return
   gps.value = false
@@ -298,10 +297,13 @@ function stopGps() {
 }
 
 async function setStatus(s, arrived = false) {
+  if (busy.value) return
   busy.value = true; err.value = ''
   try {
     const changes = s === 'finished' ? { status: s, arrived_at_destination: arrived } : { status: s }
-    sync((await api.patch(`/trips/${trip.value.id}/`, changes)).data)
+    const { data } = await api.patch(`/trips/${trip.value.id}/`, changes)
+    if (disposed) return
+    sync(data)
     if (s === 'active') {
       gps.value = null
       startGps()

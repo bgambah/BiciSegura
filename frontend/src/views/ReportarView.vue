@@ -19,11 +19,11 @@
         <label>3 · Ubicación</label>
         <div ref="el" class="map" style="margin-top:0"></div>
         <p class="muted">{{ pos ? 'Ubicación marcada.' : 'Toca el mapa para marcar dónde ocurrió.' }}</p>
-        <button class="btn ghost" @click="locate">Usar mi ubicación</button>
+        <button class="btn ghost" :disabled="locating || busy" @click="locate">{{ locating ? 'Obteniendo ubicación…' : 'Usar mi ubicación' }}</button>
         <label>Descripción</label>
         <textarea v-model="form.description" rows="3" maxlength="1000" placeholder="Cuenta qué ocurrió"></textarea>
         <p v-if="err" class="err" role="alert">{{ err }}</p>
-        <button class="btn" :disabled="!pos || busy || !form.description.trim()" @click="send(false)">Enviar reporte</button>
+        <button class="btn" :disabled="!pos || busy || locating || !form.description.trim()" @click="send(false)">{{ busy ? 'Enviando…' : 'Enviar reporte' }}</button>
         <div v-if="duplicate" class="card">
           <p>{{ duplicate.properties.description }}</p>
           <button v-if="!duplicate.properties.is_mine" class="btn sm" :disabled="busy" @click="confirmExisting">Confirmar que sigue ocurriendo</button>
@@ -44,9 +44,13 @@ const router = useRouter()
 const el = ref(null), pos = ref(null), err = ref('')
 const busy = ref(false), duplicate = ref(null)
 const form = ref({ type: 'theft', severity: 'medium', description: '' })
-let map, marker
+const locating = ref(false)
+let map, marker, gpsRequest = 0
 
 function place(lat, lng) {
+  ++gpsRequest
+  locating.value = false
+  err.value = ''
   duplicate.value = null
   pos.value = { lat, lng }
   if (marker) marker.setLatLng([lat, lng])
@@ -54,9 +58,20 @@ function place(lat, lng) {
 }
 function locate() {
   if (!navigator.geolocation) { err.value = 'Este dispositivo no ofrece GPS.'; return }
+  const request = ++gpsRequest
+  locating.value = true
   navigator.geolocation.getCurrentPosition(
-    (p) => { if (!map) return; place(p.coords.latitude, p.coords.longitude); map.setView([p.coords.latitude, p.coords.longitude], 15) },
-    () => (err.value = 'No pudimos obtener tu ubicación. Márcala en el mapa.')
+    ({ coords }) => {
+      if (!map || request !== gpsRequest) return
+      place(coords.latitude, coords.longitude)
+      map.setView([coords.latitude, coords.longitude], 15)
+    },
+    () => {
+      if (!map || request !== gpsRequest) return
+      locating.value = false
+      err.value = 'No pudimos obtener tu ubicación. Márcala en el mapa.'
+    },
+    { timeout: 10000, maximumAge: 10000 }
   )
 }
 async function send(allowDuplicate) {
@@ -69,7 +84,7 @@ async function send(allowDuplicate) {
       geometry: { type: 'Point', coordinates: [pos.value.lng, pos.value.lat] },
       properties: { ...form.value }
     })
-    router.push('/incidentes')
+    await router.push('/incidentes')
   } catch (e) {
     if (e.response?.status === 401) return router.push('/login') // sesión vencida
     duplicate.value = e.response?.data?.duplicate || null
@@ -89,7 +104,7 @@ async function confirmExisting() {
   try {
     const id = duplicate.value.id ?? duplicate.value.properties.id
     await api.post('/reports/' + id + '/confirm/')
-    router.push('/incidentes')
+    await router.push('/incidentes')
   } catch (e) {
     err.value = errMsg(e)
   } finally {

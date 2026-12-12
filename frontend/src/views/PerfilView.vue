@@ -2,6 +2,7 @@
   <div class="page">
     <h1>Tu perfil</h1>
 
+      <p v-if="!loaded" role="status">Cargando perfil…</p>
       <p v-if="err" class="err" role="alert">{{ err }}</p>
       <p v-if="message" role="status">{{ message }}</p>
       <div v-if="me" class="card" style="margin-top:1rem">
@@ -60,7 +61,7 @@
         <b>{{ item.origin_label || 'Origen en el mapa' }} → {{ item.destination_label || 'Destino en el mapa' }}</b>
         <div class="muted">{{ new Date(item.created_at).toLocaleString('es-CO') }}</div>
       </RouterLink>
-      <h2>Historial de recorridos</h2>
+      <h2>Recorridos recientes</h2>
       <p v-if="loaded && !trips.length" class="muted">Aún no has hecho recorridos. Busca una ruta para empezar.</p>
       <p v-else-if="trips.length" class="muted">Toca un recorrido para verlo o cambiarle el nombre.</p>
       <router-link v-for="t in trips" :key="t.id" :to="`/recorrido/${t.id}`" class="card rcard">
@@ -143,6 +144,7 @@ function editReport(report) {
 }
 
 async function perform(action, success) {
+  if (busy.value) return
   busy.value = true
   err.value = message.value = ''
   try {
@@ -167,9 +169,10 @@ function saveProfile() {
 
 function saveReport(report) {
   return perform(async () => {
-    await api.patch('/reports/' + report.id + '/', { type: 'Feature', properties: reportDraft.value })
+    const { data } = await api.patch('/reports/' + report.id + '/', { type: 'Feature', properties: reportDraft.value })
+    report.properties = data.properties
     reportEdit.value = null
-    await loadReports()
+    me.value = (await api.get('/auth/me/')).data
   }, 'Reporte actualizado.')
 }
 
@@ -207,12 +210,12 @@ async function deleteAccount() {
 onMounted(async () => {
   try {
     const [m, t, history, saved] = await Promise.all([
-      api.get('/auth/me/'), api.get('/trips/'), api.get('/routes/history/'), api.get('/routes/favorites/'), loadReports()
+      api.get('/auth/me/'), api.get('/trips/', { params: { recent: 1 } }), api.get('/routes/history/'), api.get('/routes/favorites/'), loadReports()
     ])
     favorites.value = saved.data
-    searches.value = history.data
+    searches.value = history.data.slice(0, 3)
     me.value = m.data
-    trips.value = t.data.results || t.data
+    trips.value = (t.data.results || t.data).slice(0, 3)
   } catch (e) {
     err.value = errMsg(e)
   } finally {

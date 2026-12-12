@@ -211,7 +211,8 @@ if os.name == 'nt':
 BICYCLE_ROUTING_URL = os.environ.get(
     'BICYCLE_ROUTING_URL', 'https://routing.openstreetmap.de/routed-bike/route/v1/driving',
 )
-VALHALLA_ROUTE_URL = os.environ.get('VALHALLA_ROUTE_URL', '')
+VALHALLA_ROUTE_URL = os.environ.get('VALHALLA_ROUTE_URL', 'https://valhalla1.openstreetmap.de/route' if DEBUG else '')
+EMAIL_TIMEOUT = 8
 ADDRESS_SEARCH_URL = os.environ.get('ADDRESS_SEARCH_URL', 'https://photon.komoot.io/api/')
 DISTRICT_ADDRESS_URL = os.environ.get(
     'DISTRICT_ADDRESS_URL',
@@ -219,7 +220,9 @@ DISTRICT_ADDRESS_URL = os.environ.get(
     'Mapa_Referencia/Mapa_Referencia/MapServer/34/query',
 )
 FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
-EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', EMAIL_BACKEND)
+if os.environ.get('EMAIL_HOST'):
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND') or EMAIL_BACKEND
 EMAIL_HOST = os.environ.get('EMAIL_HOST', 'localhost')
 EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '25'))
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
