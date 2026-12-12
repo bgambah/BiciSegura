@@ -6,7 +6,7 @@
       <div>
         <label>1 · ¿Qué ocurrió?</label>
         <div class="grid">
-          <button v-for="t in TYPES" :key="t.v" class="opt" :class="{ on: form.type === t.v }" @click="form.type = t.v">
+          <button v-for="t in TYPES" :key="t.v" class="opt" :class="{ on: form.type === t.v }" @click="form.type = t.v; duplicate = null">
             <img :src="t.icon" alt="" width="24" height="31" />{{ t.l }}
           </button>
         </div>
@@ -21,52 +21,80 @@
         <p class="muted">{{ pos ? 'Ubicación marcada.' : 'Toca el mapa para marcar dónde ocurrió.' }}</p>
         <button class="btn ghost" @click="locate">Usar mi ubicación</button>
         <label>Descripción</label>
-        <textarea v-model="form.description" rows="3" placeholder="Cuenta qué ocurrió"></textarea>
+        <textarea v-model="form.description" rows="3" maxlength="1000" placeholder="Cuenta qué ocurrió"></textarea>
         <p v-if="err" class="err">{{ err }}</p>
-        <button class="btn" :disabled="!pos" @click="send">Enviar reporte</button>
+        <button class="btn" :disabled="!pos || busy || !form.description.trim()" @click="send(false)">Enviar reporte</button>
+        <div v-if="duplicate" class="card">
+          <p>{{ duplicate.properties.description }}</p>
+          <button v-if="!duplicate.properties.is_mine" class="btn sm" :disabled="busy" @click="confirmExisting">Confirmar que sigue ocurriendo</button>
+          <button class="btn ghost sm" :disabled="busy" @click="send(true)">Enviar un reporte distinto</button>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { TYPES, SEVERITY, iconFor, createMap, L } from '../lib/map'
 import { api, errMsg } from '../lib/api'
 
 const router = useRouter()
 const el = ref(null), pos = ref(null), err = ref('')
+const busy = ref(false), duplicate = ref(null)
 const form = ref({ type: 'theft', severity: 'medium', description: '' })
 let map, marker
 
 function place(lat, lng) {
+  duplicate.value = null
   pos.value = { lat, lng }
   if (marker) marker.setLatLng([lat, lng])
   else marker = L.marker([lat, lng], { icon: iconFor(form.value.type) }).addTo(map)
 }
 function locate() {
-  navigator.geolocation?.getCurrentPosition(
-    (p) => { place(p.coords.latitude, p.coords.longitude); map.setView([p.coords.latitude, p.coords.longitude], 15) },
+  if (!navigator.geolocation) { err.value = 'Este dispositivo no ofrece GPS.'; return }
+  navigator.geolocation.getCurrentPosition(
+    (p) => { if (!map) return; place(p.coords.latitude, p.coords.longitude); map.setView([p.coords.latitude, p.coords.longitude], 15) },
     () => (err.value = 'No pudimos obtener tu ubicación. Márcala en el mapa.')
   )
 }
-async function send() {
+async function send(allowDuplicate) {
+  if (busy.value) return
+  busy.value = true
   err.value = ''
   try {
     await api.post('/reports/', {
-      type: 'Feature',
+      type: 'Feature', allow_duplicate: allowDuplicate,
       geometry: { type: 'Point', coordinates: [pos.value.lng, pos.value.lat] },
       properties: { ...form.value }
     })
     router.push('/incidentes')
   } catch (e) {
     if (e.response?.status === 401) return router.push('/login') // sesión vencida
+    duplicate.value = e.response?.data?.duplicate || null
     err.value = errMsg(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function confirmExisting() {
+  busy.value = true
+  err.value = ''
+  try {
+    const id = duplicate.value.id ?? duplicate.value.properties.id
+    await api.post('/reports/' + id + '/confirm/')
+    router.push('/incidentes')
+  } catch (e) {
+    err.value = errMsg(e)
+  } finally {
+    busy.value = false
   }
 }
 watch(() => form.value.type, (t) => marker?.setIcon(iconFor(t)))
 onMounted(() => { map = createMap(el.value); map.on('click', (e) => place(e.latlng.lat, e.latlng.lng)) })
+onBeforeUnmount(() => { map?.remove(); map = null })
 </script>
 
 <style scoped>

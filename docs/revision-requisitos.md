@@ -1,0 +1,62 @@
+# Revisión de requisitos de BiciSegura
+
+Alcance basado en los RF, RNF, historias y anexo de [Workshop 1](Workshop_1.pdf), contrastado con el diseño de [Workshop 2](Workshop_2.pdf) y sus partes [1](Workshop_2_part_1.pdf) y [2](Workshop_2_part_2.pdf). La especificación de la API está en [OpenAPI](openapi.json).
+
+## Requisitos funcionales
+
+| ID | Estado | Implementación y verificación |
+|---|---|---|
+| RF-01 | Implementado | Registro con correo único, validación de contraseña y aceptación expresa del aviso. |
+| RF-02 | Implementado | Sesión JWT con vencimiento. Al cerrar sesión se revocan el acceso y la renovación de la sesión actual. |
+| RF-03 | Implementado | Permisos de ciclista y administrador aplicados en la API. |
+| RF-04 | Requiere configuración | Enlace de un solo uso y vigencia de una hora. SMTP debe configurarse para correo real. |
+| RF-05 | Implementado | Edición del perfil y preferencia por defecto. La eliminación pide contraseña y confirmación, borra historial y conserva incidentes sin cuenta autora. |
+| RF-06 | Implementado | Las últimas 20 búsquedas se abren desde el perfil. También se muestra el historial de recorridos. |
+| RF-07 | Implementado | Mapa interactivo basado en OpenStreetMap. |
+| RF-08 | Implementado | Catastro, Photon y punto en el mapa. La API comprueba las coordenadas contra el polígono distrital simplificado de la capa Municipio 47, código 11001. |
+| RF-09 | Implementado | GPS para el origen y la ubicación de un reporte. |
+| RF-10 | Implementado | Alternativas ciclistas de OSRM, con Valhalla opcional. El motor cartográfico decide cuántas alternativas viables devuelve. |
+| RF-11 | Implementado | Comparación de distancia, tiempo, seguridad y cobertura. |
+| RF-12 | Configurable | Tres estrategias de ordenamiento. Valhalla permite priorizar vías tranquilas y superficies adecuadas. Sus opciones influyen en el costo, así que el resultado puede contener un tramo desfavorable. |
+| RF-13 | Parcial | Cobertura calculada con la capa del IDU y tiempo con referencia de 15 km/h y duración del motor. El ajuste explícito por pendientes mayores al 5 % necesita cotas de elevación. La cobertura oficial necesita la importación inicial. |
+| RF-14 | Implementado | Índice por tramos con pesos por severidad y tipo, antigüedad, confirmaciones y cobertura ciclista. Combina 70 % del promedio ponderado por distancia y 30 % del tramo de menor puntuación. |
+| RF-15 | Implementado | Escala 0–100 con número visible y cortes 70/40. |
+| RF-16 | Implementado | Decaimiento de vida media 14 días y expiración de reportes activos a los 60 días sin confirmación. Se filtran aun cuando todavía no se ha ejecutado el mantenimiento. |
+| RF-17 | Implementado | Marcadores, detalle y filtros de tipo, severidad y fecha. |
+| RF-18 | Requiere datos | Capa activable en Incidentes y en la comparación, sujeta a que se cargue el dataset oficial. |
+| RF-19 | Implementado | Celdas de concentración de reportes recientes y zonas con índice inferior a 40. |
+| RF-20 | Implementado | Inicio, pausa, reanudación y finalización, con cronómetro y posición GPS. |
+| RF-21 | Implementado | Alertas a 300 m. Tras dos lecturas fiables fuera de la ruta, el sistema recalcula hacia el mismo destino y conserva el recorrido y su cronómetro. |
+| RF-22 | Implementado | Ubicación, tipo, severidad y descripción validados en la API. |
+| RF-23 | Implementado | Hasta 5 envíos por hora, aun si se borran reportes. Advierte de coincidencias del mismo tipo a 50 m durante 24 horas y permite confirmar el existente. |
+| RF-24 | Implementado | Un voto vigente por cuenta y reporte. Tres votos distintos de solución resuelven el incidente. |
+| RF-25 | Implementado | Estados e historial de reportes propios, con edición o retiro según permisos. |
+| RF-26 | Implementado | Denuncia de reporte ajeno con motivo y control de duplicados. |
+| RF-27 | Implementado | Búsqueda, suspensión, reactivación y baja. |
+| RF-28 | Implementado | Validación, edición y retiro moderado, con revisión de denuncias. |
+| RF-29 | Implementado | Estadísticas de cuentas, reportes, zonas, recorridos y elecciones de tipo de ruta. |
+
+## Requisitos no funcionales
+
+| ID | Estado | Evidencia o trabajo pendiente |
+|---|---|---|
+| RNF-01 | Por medir | Medir interactividad del mapa en dispositivo real y red limitada a 10 Mbps. |
+| RNF-02 | Por medir | La aplicación evita pedir al navegador las geometrías una segunda vez y filtra la cobertura por trayecto. Falta medir p90 de ruta completa en PostGIS y con el proveedor configurado. |
+| RNF-03 | Por medir | Falta medir p95 de operaciones comunes a 50 usuarios con una instalación de prueba. No usar motores públicos para una prueba de carga. |
+| RNF-04 | Parcial | Hash de Django y redirección HTTPS al deshabilitar DEBUG. El certificado y el proxy TLS pertenecen al despliegue. |
+| RNF-05 | Implementado | JWT con vencimiento y autorización de recursos privados y de administración. |
+| RNF-06 | Por auditar | Se usan consultas ORM, validación, permisos y renderizado escapado. Falta una auditoría integral de seguridad. |
+| RNF-07 | Parcial | Proveedores, correo y credenciales pueden configurarse por entorno. Los valores del Compose base son para desarrollo local. La configuración real debe usar secretos del entorno. |
+| RNF-08 | Implementado | Límite de inicio de sesión por IP y bloqueo por cuenta tras 5 fallos durante 15 minutos. Límite transaccional de envíos de reportes. |
+| RNF-09 | Parcial | Aviso y consentimiento en el registro, acceso privado al historial y borrado de cuenta. Queda por revisar la política definitiva del operador y su aplicación fuera del entorno de desarrollo. |
+| RNF-10 | Parcial | Atribuciones del mapa y de las fuentes geográficas visibles. Los límites de los servicios públicos aplican a cada despliegue. |
+| RNF-11 | Por verificar | Vistas en español con estilos adaptables. Falta prueba visual completa a 360 px y en dispositivos reales. |
+| RNF-12 | Parcial | El formulario mantiene los datos que exige RF-22. Si se escribe manualmente la descripción, la interacción supera el total de cuatro. |
+| RNF-13 | Implementado | El número acompaña el color en seguridad y hay conteos en la capa de calor. |
+| RNF-14 | Implementado | Fallos de proveedores muestran mensajes y permiten usar el mapa y trabajar con incidentes. Se puede marcar el punto manualmente. |
+| RNF-15 | Configurable | Escrituras críticas transaccionales y tarea de mantenimiento y copia diaria en el Compose completo. Falta ejecutar y restaurar una copia con PostGIS real. |
+| RNF-16 | Parcial | API separada y cachés de rutas y direcciones. En un despliegue multirréplica se necesita una caché compartida. |
+| RNF-17 | Implementado | Parámetros principales en `backend/core/rules.py`; el cálculo se mantiene separado de los adaptadores. |
+| RNF-18 | Parcial | Rama Juan, pruebas de regresión, contrato OpenAPI y configuración Docker completa. Queda medir el 70 % de cobertura y validar la ejecución de los contenedores. |
+
+El límite distrital se deriva del [servicio oficial del Mapa de Referencia](https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/Mapa_Referencia/Mapa_Referencia/MapServer/47). Tiene generalización de 0,0005 grados y se usa para cobertura de la aplicación.

@@ -4,6 +4,9 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', component: () => import('../views/LoginView.vue'), meta: { bare: true } },
+    { path: '/recuperar', component: () => import('../views/PasswordResetView.vue'), meta: { bare: true } },
+    { path: '/restablecer', component: () => import('../views/PasswordResetView.vue'), meta: { bare: true } },
+    { path: '/administracion', component: () => import('../views/AdminView.vue') },
     { path: '/', component: () => import('../views/RutasView.vue') },
     { path: '/elegir', component: () => import('../views/ElegirRutaView.vue') },
     { path: '/recorrido/:id', component: () => import('../views/RecorridoView.vue') },
@@ -14,10 +17,9 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  // Entrar a /login cierra la sesión (el perfil tiene el botón "Cerrar sesión")
-  if (to.path === '/login') { localStorage.removeItem('token'); localStorage.removeItem('guest'); return true }
-  // Sin sesión iniciada, todo lleva al inicio de sesión
-  if (!localStorage.getItem('token') && !localStorage.getItem('guest')) return '/login'
+ 
+  if (to.path === '/login') { localStorage.removeItem('token'); localStorage.removeItem('refreshToken'); localStorage.removeItem('guest'); return true }
+  if (!to.meta.bare && !localStorage.getItem('token')) return '/login'
 })
 
 export default router

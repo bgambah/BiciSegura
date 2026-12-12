@@ -2,6 +2,7 @@
   <div class="page">
     <h1>{{ TITLE[trip?.status] || 'Tu recorrido' }}</h1>
     <p v-if="err" class="err">{{ err }}</p>
+    <p v-if="navigationNotice" role="status">{{ navigationNotice }}</p>
     <div class="split">
       <div>
         <div v-if="trip" class="card">
@@ -43,6 +44,12 @@
         </template>
 
         <h2>Peligros cerca</h2>
+        <div v-if="trip && trip.status !== 'finished'" class="row">
+          <button type="button" class="btn ghost sm" :aria-pressed="alertsEnabled" @click="toggleAlerts">
+            {{ alertsEnabled ? 'Silenciar alertas' : 'Activar alertas sonoras' }}
+          </button>
+          <span v-if="alertError" class="muted" role="status">{{ alertError }}</span>
+        </div>
         <p v-if="gps === false" class="muted">No tenemos tu ubicación. Mostramos los incidentes cerca del inicio de la ruta.</p>
         <p v-if="trip?.status !== 'active' && trip" class="muted">Los peligros se actualizan mientras el recorrido está en marcha.</p>
         <p v-else-if="!hazards.length" class="muted">No hay incidentes activos a menos de 300 m.</p>
@@ -98,19 +105,64 @@ async function saveName() {
 }
 
 let map, watchId, pin, group, last = 0, here = null, startPt = null
+let audio
+let disposed = false, hazardRequest = 0
+const navigationNotice = ref('')
+let navigationLine, destinationPin, originPin, offRouteFixes = 0, nextRerouteAt = 0, rerouting = false
+let routePoints = []
+const alertsEnabled = ref(false), alertError = ref('')
+const notified = new Set()
+
+async function toggleAlerts() {
+  alertError.value = ''
+  if (alertsEnabled.value) { alertsEnabled.value = false; return }
+  try {
+    if (window.AudioContext) {
+      audio ||= new AudioContext()
+      await audio.resume()
+    }
+  } catch {
+    alertError.value = 'El navegador bloqueó el audio.'
+  }
+  if (disposed) return
+  alertsEnabled.value = audio?.state === 'running' || !!navigator.vibrate
+  if (!alertsEnabled.value) alertError.value = 'Este dispositivo muestra las alertas en pantalla.'
+  if (gps.value && trip.value?.status === 'active') notifyHazards()
+}
+
+function notifyHazards() {
+  if (!alertsEnabled.value) return
+  const nearby = hazards.value.filter((hazard) => !notified.has(hazard.id))
+  if (!nearby.length) return
+  nearby.forEach((hazard) => notified.add(hazard.id))
+  navigator.vibrate?.([200, 100, 200])
+  if (audio?.state !== 'running') return
+  const oscillator = audio.createOscillator()
+  const gain = audio.createGain()
+  oscillator.frequency.value = 660
+  gain.gain.setValueAtTime(0.12, audio.currentTime)
+  gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.35)
+  oscillator.connect(gain).connect(audio.destination)
+  oscillator.start()
+  oscillator.stop(audio.currentTime + 0.35)
+}
+
 
 async function loadHazards() {
   if (!here || trip.value?.status !== 'active') return
   last = Date.now()
+  const request = ++hazardRequest
+  const position = here
   try {
     const { data } = await api.get('/reports/nearby/', { params: { lat: here.lat, lng: here.lng, radius: 300 } })
+    if (disposed || request !== hazardRequest || trip.value?.status !== 'active') return
     const feats = data.features || []
     if (group) map.removeLayer(group)
     group = L.layerGroup(feats.map((f) => {
       const [lng, lat] = f.geometry.coordinates
       return L.marker([lat, lng], { icon: iconFor(f.properties.type) })
     })).addTo(map)
-    const me = L.latLng(here.lat, here.lng)
+    const me = L.latLng(position.lat, position.lng)
     hazards.value = feats.map((f) => {
       const [lng, lat] = f.geometry.coordinates
       return {
@@ -120,20 +172,85 @@ async function loadHazards() {
         dist: Math.round(me.distanceTo([lat, lng]))
       }
     }).sort((a, b) => a.dist - b.dist).slice(0, 5)
+    if (gps.value) notifyHazards()
   } catch (e) { console.error('Error cargando peligros cercanos:', e) }
 }
 
+function showRoute(feature) {
+  info.value = feature.properties
+  const points = feature.geometry.coordinates.map(([lng, lat]) => L.latLng(lat, lng))
+  routePoints = points.map((point) => L.CRS.EPSG3857.project(point))
+  if (navigationLine) navigationLine.setLatLngs(points)
+  else navigationLine = L.polyline(points, { color: '#8b5cf6', weight: 6 }).addTo(map)
+  originPin?.remove()
+  destinationPin?.remove()
+  originPin = dot(map, points[0], '#34d399')
+  destinationPin = dot(map, points.at(-1), '#a78bfa')
+  startPt = { lat: points[0].lat, lng: points[0].lng }
+  map.fitBounds(navigationLine.getBounds(), { padding: [30, 30] })
+}
+
+async function checkDeviation(fix) {
+  if (fix.coords.accuracy > 30 || !routePoints.length || rerouting || Date.now() < nextRerouteAt) return
+  const position = L.CRS.EPSG3857.project(here)
+  const meters = L.LineUtil.pointToSegmentDistance
+  let distance = Infinity
+  for (let i = 1; i < routePoints.length; i++) {
+    distance = Math.min(distance, meters(position, routePoints[i - 1], routePoints[i]))
+  }
+  distance *= Math.cos(here.lat * Math.PI / 180)
+  offRouteFixes = distance > 50 + fix.coords.accuracy ? offRouteFixes + 1 : 0
+  if (offRouteFixes < 2) return
+
+  rerouting = true
+  offRouteFixes = 0
+  nextRerouteAt = Date.now() + 30000
+  navigationNotice.value = 'Detectamos un desvío. Recalculando la ruta.'
+  try {
+    const { data, status } = await api.post('/trips/' + trip.value.id + '/reroute/', {
+      origin: here, route: trip.value.route
+    })
+    if (disposed) return
+    if (status === 204) { navigationNotice.value = ''; return }
+    if (trip.value.status !== 'active') {
+      navigationNotice.value = ''
+      return
+    }
+    // Only the route changes. Keep any status/name changes made during the query.
+    trip.value = { ...trip.value, route: data.trip.route }
+    showRoute(data.route)
+    navigationNotice.value = 'Ruta actualizada hacia tu destino.'
+  } catch (e) {
+    if (!disposed && trip.value?.status === 'active') navigationNotice.value = errMsg(e)
+  } finally {
+    rerouting = false
+  }
+}
+
 function onPos(p) {
+  if (disposed || trip.value?.status !== 'active') return
   gps.value = true
   here = { lat: p.coords.latitude, lng: p.coords.longitude }
   if (pin) pin.setLatLng([here.lat, here.lng]); else pin = dot(map, [here.lat, here.lng], '#60a5fa', 8)
+  checkDeviation(p)
   if (Date.now() - last > 15000) loadHazards()   // como máximo cada 15 s
 }
 
 // Sin GPS se usa el inicio de la ruta como referencia
 function noGps() {
+  if (disposed || trip.value?.status !== 'active') return
   gps.value = false
-  if (!here) { here = startPt; loadHazards() }
+  offRouteFixes = 0
+  pin?.remove()
+  pin = null
+  here = startPt
+  loadHazards()
+}
+
+function startGps() {
+  if (watchId != null) return
+  if (navigator.geolocation) watchId = navigator.geolocation.watchPosition(onPos, noGps, { enableHighAccuracy: true })
+  else noGps()
 }
 
 function stopGps() {
@@ -145,8 +262,18 @@ async function setStatus(s) {
   busy.value = true; err.value = ''
   try {
     sync((await api.patch(`/trips/${trip.value.id}/`, { status: s })).data)
-    if (s === 'finished') stopGps()
-    else if (s === 'active') loadHazards()
+    if (s === 'active') {
+      last = 0
+      startGps()
+    } else {
+      stopGps()
+      offRouteFixes = 0
+      navigationNotice.value = ''
+      ++hazardRequest
+      hazards.value = []
+      group?.remove()
+      group = null
+    }
   } catch (e) {
     err.value = errMsg(e)
   } finally {
@@ -158,20 +285,16 @@ onMounted(async () => {
   map = createMap(el.value)
   tick = setInterval(() => { now.value = Date.now() }, 1000)
   try {
-    sync((await api.get(`/trips/${route.params.id}/`)).data)
+    const { data } = await api.get(`/trips/${route.params.id}/`)
+    if (disposed) return
+    sync(data)
     const r = (await api.get(`/routes/${trip.value.route}/`)).data
-    info.value = r.properties
-    const ll = r.geometry.coordinates.map(([lng, lat]) => [lat, lng])
-    const line = L.polyline(ll, { color: '#8b5cf6', weight: 6 }).addTo(map)
-    map.fitBounds(line.getBounds(), { padding: [30, 30] })
-    dot(map, ll[0], '#34d399'); dot(map, ll[ll.length - 1], '#a78bfa')
-    startPt = { lat: ll[0][0], lng: ll[0][1] }
+    if (disposed) return
+    showRoute(r)
   } catch (e) { err.value = errMsg(e); return }
-  if (trip.value.status === 'finished') return
-  if (navigator.geolocation) watchId = navigator.geolocation.watchPosition(onPos, noGps, { enableHighAccuracy: true })
-  else noGps()
+  if (!disposed && trip.value.status === 'active') startGps()
 })
-onBeforeUnmount(() => { clearInterval(tick); stopGps(); map?.remove() })
+onBeforeUnmount(() => { disposed = true; clearInterval(tick); stopGps(); audio?.close(); map?.remove() })
 </script>
 
 <style scoped>

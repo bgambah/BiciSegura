@@ -6,7 +6,7 @@
         <RouterLink to="/" class="logo"><img src="/logo.svg" alt="BiciSegura" /></RouterLink>
       </header>
       <nav class="tabs">
-        <RouterLink v-for="t in tabs" :key="t.to" :to="t.to" :class="{ on: active(t) }"><span>{{ t.i }}</span>{{ t.l }}</RouterLink>
+        <RouterLink v-for="t in visibleTabs" :key="t.to" :to="t.to" :class="{ on: active(t) }"><span>{{ t.i }}</span>{{ t.l }}</RouterLink>
       </nav>
     </aside>
     <router-view />
@@ -14,6 +14,8 @@
 </template>
 
 <script setup>
+import { computed, ref, watch } from 'vue'
+import { api } from './lib/api'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
@@ -24,6 +26,21 @@ const tabs = [
   { to: '/reportar', i: '➕', l: 'Reportar' },
   { to: '/perfil', i: '👤', l: 'Perfil' }
 ]
+const administrator = ref(false)
+const visibleTabs = computed(() => administrator.value
+  ? [...tabs, { to: '/administracion', i: '⚙', l: 'Administración' }]
+  : tabs)
+watch(() => route.meta.bare, async (bare, _old, onCleanup) => {
+  if (bare || !localStorage.getItem('token')) { administrator.value = false; return }
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  try {
+    const { data } = await api.get('/auth/me/', { signal: request.signal })
+    administrator.value = data.role === 'administrator' || data.is_superuser
+  } catch {
+    if (!request.signal.aborted) administrator.value = false
+  }
+}, { immediate: true })
 const active = (t) => route.path === t.to || (t.m || []).some((p) => route.path.startsWith(p))
 </script>
 
