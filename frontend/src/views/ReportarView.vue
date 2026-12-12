@@ -2,6 +2,7 @@
   <div class="page">
     <h1>Cuidémonos en la vía</h1>
     <p class="muted">Tu reporte ayuda a otros biciusuarios.</p>
+    <router-link v-if="tripPath" :to="tripPath" replace class="btn ghost sm">Volver al recorrido</router-link>
     <div class="split">
       <div>
         <label>1 · ¿Qué ocurrió?</label>
@@ -35,6 +36,7 @@
 </template>
 
 <script setup>
+import { tripPath } from '../lib/currentTrip'
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { TYPES, SEVERITY, iconFor, createMap, L } from '../lib/map'
@@ -84,7 +86,7 @@ async function send(allowDuplicate) {
       geometry: { type: 'Point', coordinates: [pos.value.lng, pos.value.lat] },
       properties: { ...form.value }
     })
-    await router.push('/incidentes')
+    if (map) await router.replace(tripPath.value || '/incidentes')
   } catch (e) {
     if (e.response?.status === 401) return router.push('/login') // sesión vencida
     duplicate.value = e.response?.data?.duplicate || null
@@ -104,7 +106,7 @@ async function confirmExisting() {
   try {
     const id = duplicate.value.id ?? duplicate.value.properties.id
     await api.post('/reports/' + id + '/confirm/')
-    await router.push('/incidentes')
+    if (map) await router.replace(tripPath.value || '/incidentes')
   } catch (e) {
     err.value = errMsg(e)
   } finally {

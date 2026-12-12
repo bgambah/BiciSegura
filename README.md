@@ -20,6 +20,22 @@ Los ciclistas pueden publicar, confirmar y denunciar incidentes, consultar su hi
 
 ## Ejecutar el proyecto
 
+### Instalación automática
+
+Instala [Git](https://git-scm.com/downloads) y [Docker Desktop](https://www.docker.com/products/docker-desktop/) con contenedores Linux y Compose v2 actualizado. Abre Docker y espera a que arranque. Deja libres los puertos 5173 y 5433. En Windows ejecuta
+
+```powershell
+git clone --branch f-completas --single-branch https://github.com/bgambah/BiciSegura.git
+cd BiciSegura
+.\instalar.cmd
+```
+
+En Linux o macOS usa `sh instalar.sh` desde la misma carpeta. El instalador construye Vue y Django, inicia PostgreSQL con PostGIS, aplica las migraciones, verifica la conexión a través de Nginx y descarga las ciclorrutas si la tabla está vacía. Si el IDU no responde, repite el instalador más tarde. No necesitas instalar Node, Python ni GDAL en el equipo.
+
+Abre [BiciSegura](http://localhost:5173) y registra una cuenta nueva. Los datos personales y las credenciales de correo del desarrollador no se distribuyen. Para ver el enlace de recuperación en desarrollo ejecuta `docker compose -f docker-compose.yml -f docker-compose.full.yml logs api`. Para detener sin borrar la base usa `docker compose -f docker-compose.yml -f docker-compose.full.yml stop`.
+
+Consulta [Despliegue con HTTPS](docs/despliegue.md) para acceder desde un celular sin tener el PC encendido.
+
 ### Opción A · Todo en Docker
 
 Requiere Docker Desktop en ejecución, Docker Compose y acceso a Internet para descargar imágenes y consultar los proveedores. Desde la raíz del repositorio ejecuta:
@@ -294,6 +310,18 @@ Las variables se leen en [settings.py](backend/bicisegura_api/settings.py) y [ma
 | `ADDRESS_SEARCH_URL`, `DISTRICT_ADDRESS_URL` | URLs de Photon y de la capa de consulta de Catastro. |
 | `FRONTEND_URL`, `VITE_API_URL` | La primera se usa en los enlaces de recuperación. La segunda determina a qué URL llama Vue. Docker compila el frontend con `VITE_API_URL=/api`. |
 | `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | Envío de mensajes de recuperación. La configuración local escribe el mensaje en la consola de Django. Para enviar correo real, configura `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` y los datos del servidor SMTP en el entorno. El Compose completo recibe estas variables. |
+
+### Gmail personal en Windows
+
+Desde `backend`, con Django en modo de desarrollo y sin variables de otro servidor SMTP, ejecuta
+
+```powershell
+.\venv\Scripts\python.exe manage.py configurar_gmail
+```
+
+Activa la verificación en dos pasos de Google y genera una [contraseña de aplicación](https://myaccount.google.com/apppasswords) para BiciSegura. Introduce tu Gmail y esa clave en la terminal. El comando envía una prueba a tu propia cuenta por el puerto 465 (TLS) o, si falla la conexión, por el 587 (STARTTLS). Para comprobar ambos puertos sin credenciales usa `python manage.py configurar_gmail --diagnostico`. Si Gmail acepta el correo, guarda la configuración cifrada con DPAPI en `%LOCALAPPDATA%\BiciSegura\gmail.dpapi`. Reinicia Django con el mismo usuario de Windows.
+
+Para cambiar la cuenta, repite el comando. Para desactivarla, revoca la contraseña en Google, elimina el archivo local y reinicia Django. El enlace de recuperación usa `FRONTEND_URL`, que por defecto apunta a `http://localhost:5173` y se debe abrir en el equipo que ejecuta el frontend.
 
 ## Pruebas y diagnóstico
 

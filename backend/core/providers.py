@@ -140,9 +140,15 @@ class DistrictAddressAdapter:
     
     def suggestions(self, road, cross, number, area):
         
+        # Reutilizar placas oficiales ya obtenidas al escribir el cruce.
+        block_key = 'district-block:' + sha256(f'{road}|{cross}'.encode()).hexdigest()
         if number:
-            
             plates = {f'{cross} {number}{area}', f'{cross} {number.zfill(2)}{area}'}
+            block = cache.get(block_key)
+            if block:
+                found = [item for plate, item in block if plate in plates]
+                if found:
+                    return found[:6]
             clause = 'PDOTEXTO IN (' + ', '.join(f"'{plate}'" for plate in sorted(plates)) + ')'
         else:
             clause = f"PDOTEXTO LIKE '{cross} %'"
@@ -156,7 +162,7 @@ class DistrictAddressAdapter:
                 'where': where, 'outFields': 'PDONVIAL,PDOTEXTO',
                 'outSR': 4326, 'resultRecordCount': 18, 'f': 'geojson',
             }, timeout=2)
-            suggestions = []
+            block = []
             seen = set()
             for feature in data['features']:
                 lng, lat = feature['geometry']['coordinates'][:2]
@@ -172,11 +178,13 @@ class DistrictAddressAdapter:
                     continue
                 road_type, _, street_number = street.partition(' ')
                 label = f'{ROAD_LABELS[road_type]} {street_number} # {cross}-{plate[len(cross) + 1:]}, Bogotá'
-                suggestions.append({'label': label, 'lat': lat, 'lng': lng, 'source': 'district'})
+                block.append((plate, {'label': label, 'lat': lat, 'lng': lng, 'source': 'district'}))
         except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             logger.warning('District address service returned an error: %s', type(exc).__name__)
             raise MapServiceUnavailable from exc
-        suggestions = suggestions[:6]
+        if not number and block:
+            cache.set(block_key, block, 3600)
+        suggestions = [item for _, item in block[:6]]
         cache.set(key, suggestions, 3600 if suggestions else 90)
         return suggestions
 

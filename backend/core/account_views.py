@@ -38,6 +38,8 @@ class PasswordResetRequestView(APIView):
     throttle_classes = [PasswordResetThrottle]
 
     def post(self, request):
+        if settings.EMAIL_BACKEND == 'django.core.mail.backends.dummy.EmailBackend':
+            return Response({'detail': 'El envío de correos aún no está configurado.'}, status=503)
         form = serializers.Serializer(data=request.data)
         form.fields['email'] = serializers.EmailField(max_length=254)
         form.is_valid(raise_exception=True)

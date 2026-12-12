@@ -4,6 +4,11 @@ __pycache__/
 *.pyc
 backend/db.sqlite3
 .env
+.env.*
+*.dpapi
+*.dump
+*.pem
+backend/staticfiles/
 
 # Node / Vue
 frontend/node_modules/

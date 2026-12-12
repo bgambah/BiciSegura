@@ -67,13 +67,40 @@ export const tone = (i) => (i >= 70 ? 'ok' : i >= 40 ? 'warn' : 'bad')
 
 const addresses = new Map()
 let addressSession
-export function cachedAddresses(query, results) {
+// Equipara variantes de la nomenclatura de Bogotá sin cambiar el texto enviado al servidor.
+function addressKey(text) {
+  return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\s#.,–—-]+/g, ' ').trim()
+    .replace(/^(?:cll?|calle) *(?=\d)/, 'calle ')
+    .replace(/^(?:kr|cr|cra|carr|carrera) *(?=\d)/, 'carrera ')
+}
+
+function checkAddressSession() {
   const session = localStorage.getItem('refreshToken') || localStorage.getItem('token')
   if (session !== addressSession) {
     addresses.clear()
     addressSession = session
   }
-  const key = query.toLowerCase()
+}
+
+export function matchingAddresses(query) {
+  checkAddressSession()
+  const prefix = addressKey(query)
+  if (prefix.length < 3) return []
+  const matches = new Map()
+  const now = Date.now()
+  for (const entry of addresses.values()) {
+    if (entry.expires <= now) continue
+    for (const item of entry.results) {
+      if (addressKey(item.label).startsWith(prefix)) matches.set(item.label, item)
+    }
+  }
+  return [...matches.values()].slice(0, 6)
+}
+
+export function cachedAddresses(query, results) {
+  checkAddressSession()
+  const key = addressKey(query)
   if (results !== undefined) {
     addresses.set(key, { results, expires: Date.now() + (results.length ? 180000 : 15000) })
     if (addresses.size > 40) addresses.delete(addresses.keys().next().value)

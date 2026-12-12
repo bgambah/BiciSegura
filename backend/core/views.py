@@ -21,7 +21,7 @@ from .rules import DEVIATION_M, DUPLICATE_RADIUS_M, DUPLICATE_WINDOW, REPORTS_PE
 from .permissions import ReportAccess
 from .providers import AddressSearchAdapter, MapServiceUnavailable, NoCyclingRoute, NoMatchingCyclingRoute, ValhallaBicycleAdapter, inside_bogota
 from .serializers import (
-    UserRegistrationSerializer, UserSerializer, IncidentReportSerializer,
+    UserRegistrationSerializer, UserSerializer, IncidentReportSerializer, NearbyMarkerSerializer,
     RouteSerializer, TripSerializer, BikewaySerializer, ReportFlagSerializer,
 )
 from .route_strategies import ROUTE_STRATEGIES
@@ -162,6 +162,9 @@ class IncidentReportViewSet(viewsets.ModelViewSet):
         pt = Point(lng, lat, srid=4326)
         qs = (self.get_queryset().filter(location__distance_lte=(pt, D(m=radius)))
               .annotate(distance=Distance('location', pt)).order_by('distance'))
+        if request.query_params.get('compact') == '1':
+            markers = qs.only('id', 'location', 'type', 'severity')
+            return Response(NearbyMarkerSerializer(markers, many=True).data)
         return Response(self.get_serializer(qs, many=True).data)
 
     def get_serializer_context(self):
@@ -401,6 +404,8 @@ class TripViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset().filter(user=self.request.user)
+        if self.action == 'retrieve' and self.request.query_params.get('include_route') == '1':
+            return queryset.select_related('route')
         if self.action == 'list' and self.request.query_params.get('recent') == '1':
             return queryset.order_by('-started_at', '-pk')[:3]
         return queryset.select_for_update() if self.action == 'partial_update' else queryset
@@ -408,6 +413,13 @@ class TripViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        if request.query_params.get('include_route') != '1':
+            return super().retrieve(request, *args, **kwargs)
+        trip = self.get_object()
+        refresh_route_metrics([trip.route])
+        return Response({**self.get_serializer(trip).data, 'route_detail': RouteSerializer(trip.route).data})
 
     def perform_create(self, serializer):
         route = serializer.validated_data['route']

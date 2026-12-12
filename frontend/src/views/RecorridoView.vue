@@ -3,7 +3,8 @@
     <h1>{{ TITLE[trip?.status] || 'Tu recorrido' }}</h1>
     <p v-if="err" class="err">{{ err }}</p>
     <p v-if="navigationNotice" role="status">{{ navigationNotice }}</p>
-    <div class="split">
+    <p v-if="!trip && !err" role="status">Cargando recorrido…</p>
+    <div v-show="trip" class="split">
       <div>
         <div v-if="trip" class="card">
           <div v-if="!editing" class="row namebar">
@@ -36,6 +37,7 @@
         <template v-if="trip && trip.status !== 'finished'">
           <button v-if="trip.status === 'active'" class="btn ghost" :disabled="busy" @click="setStatus('paused')">Pausar</button>
           <button v-else class="btn" :disabled="busy" @click="setStatus('active')">Reanudar</button>
+          <router-link to="/reportar" class="btn ghost">Reportar incidente</router-link>
           <button class="btn" :disabled="busy" @click="setStatus('finished')">Finalizar recorrido</button>
         </template>
         <template v-else-if="trip">
@@ -52,6 +54,8 @@
         </div>
         <p v-if="gps === false" class="muted">Perdimos la ubicación GPS. Las alertas se reanudarán al recuperar la señal.</p>
         <p v-if="trip?.status !== 'active' && trip" class="muted">Los peligros se actualizan mientras el recorrido está en marcha.</p>
+        <p v-else-if="gps === null" class="muted">Buscando tu ubicación…</p>
+        <p v-else-if="gps && !hazardsReady && !hazardNotice" class="muted">Consultando incidentes cercanos…</p>
         <p v-else-if="gps && !hazards.length && !hazardNotice" class="muted">No hay incidentes activos a menos de 300 m.</p>
         <p v-if="hazardNotice" role="status">{{ hazardNotice }}</p>
         <div v-for="h in hazards.slice(0, 5)" :key="h.id" class="card" style="margin-top:.6rem">
@@ -65,7 +69,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { rememberTrip, clearTrip, takeStartedTrip } from '../lib/currentTrip'
+import { ref, computed, nextTick, onActivated, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createMap, dot, iconFor, L, TYPES, SEVERITY } from '../lib/map'
 import { api, errMsg, STATUS, kmText, minText, tone, clockText } from '../lib/api'
@@ -86,6 +91,8 @@ const clock = computed(() =>
   clockText(base.value + (trip.value?.status === 'active' ? Math.floor((now.value - t0) / 1000) : 0)))
 
 function sync(data) {
+  if (disposed) return
+  rememberTrip(data)
   trip.value = data
   base.value = data.elapsed_s
   t0 = Date.now(); now.value = t0
@@ -105,7 +112,7 @@ async function saveName() {
   }
 }
 
-let map, watchId, pin, group, here = null, destination, arrivalRadius
+let map, watchId, pin, here = null, destination, arrivalRadius
 let hazardTimer, hazardPending = false
 const hazardNotice = ref('')
 const seenHazards = new Set()
@@ -154,20 +161,51 @@ function notifyHazards() {
 }
 
 
+const hazardMarkers = new Map()
+const hazardsReady = ref(false)
+
+function updateMarkers(features) {
+  const visible = new Set()
+  for (const f of features) {
+    const [lng, lat] = f.geometry.coordinates
+    const type = f.properties.type
+    const id = f.id ?? f.properties.id
+    visible.add(id)
+    const old = hazardMarkers.get(id)
+    if (old && old.lat === lat && old.lng === lng && old.type === type) continue
+    old?.marker.remove()
+    const marker = L.marker([lat, lng], { icon: iconFor(type) }).addTo(map)
+    hazardMarkers.set(id, { marker, lat, lng, type })
+  }
+  for (const [id, entry] of hazardMarkers) {
+    if (!visible.has(id)) {
+      entry.marker.remove()
+      hazardMarkers.delete(id)
+    }
+  }
+}
+
+function resetHazards() {
+  ++hazardRequest
+  hazardPending = false
+  hazardsReady.value = false
+  hazards.value = []
+  hazardNotice.value = ''
+  seenHazards.clear()
+  updateMarkers([])
+}
+
 async function loadHazards() {
   if (!here || hazardPending || trip.value?.status !== 'active') return
   hazardPending = true
   const request = ++hazardRequest
   const position = here
   try {
-    const { data } = await api.get('/reports/nearby/', { params: { lat: here.lat, lng: here.lng, radius: 300 }, timeout: 4500 })
+    const { data } = await api.get('/reports/nearby/', { params: { lat: here.lat, lng: here.lng, radius: 300, compact: 1 }, timeout: 4500 })
     if (disposed || request !== hazardRequest || trip.value?.status !== 'active') return
     const feats = data.features || []
-    if (group) map.removeLayer(group)
-    group = L.layerGroup(feats.map((f) => {
-      const [lng, lat] = f.geometry.coordinates
-      return L.marker([lat, lng], { icon: iconFor(f.properties.type) })
-    })).addTo(map)
+    updateMarkers(feats)
+    hazardsReady.value = true
     const me = L.latLng(position.lat, position.lng)
     hazards.value = feats.map((f) => {
       const [lng, lat] = f.geometry.coordinates
@@ -206,7 +244,7 @@ function showRoute(feature) {
   destination = points.at(-1)
   arrivalRadius = Math.min(ARRIVAL_RADIUS_M, points[0].distanceTo(destination) / 2)
   destinationPin = dot(map, destination, '#a78bfa')
-  map.fitBounds(navigationLine.getBounds(), { padding: [30, 30] })
+  map.fitBounds(navigationLine.getBounds(), { padding: [30, 30], animate: false })
 }
 
 async function checkDeviation(fix) {
@@ -268,13 +306,7 @@ function noGps() {
   pin?.remove()
   pin = null
   here = null
-  ++hazardRequest
-  hazardPending = false
-  hazards.value = []
-  hazardNotice.value = ''
-  seenHazards.clear()
-  group?.remove()
-  group = null
+  resetHazards()
 }
 
 function startGps() {
@@ -311,14 +343,11 @@ async function setStatus(s, arrived = false) {
       stopGps()
       offRouteFixes = 0
       navigationNotice.value = ''
-      ++hazardRequest
-      hazardPending = false
-      hazardNotice.value = ''
-      seenHazards.clear()
-      hazards.value = []
-      group?.remove()
-      group = null
-      if (s === 'finished') await router.replace({ path: '/', query: { recorrido: arrived ? 'llegada' : 'finalizado' } })
+      resetHazards()
+      // Una llegada automática no debe cerrar un reporte en edición.
+      if (s === 'finished' && route.path === `/recorrido/${data.id}`) {
+        await router.replace({ path: '/', query: { recorrido: arrived ? 'llegada' : 'finalizado' } })
+      }
     }
   } catch (e) {
     err.value = errMsg(e)
@@ -327,17 +356,34 @@ async function setStatus(s, arrived = false) {
   }
 }
 
+onActivated(() => map?.invalidateSize())
 onMounted(async () => {
-  map = createMap(el.value)
-  tick = setInterval(() => { now.value = Date.now() }, 1000)
+  const tripId = route.params.id
   try {
-    const { data } = await api.get(`/trips/${route.params.id}/`)
+    let snapshot = takeStartedTrip(tripId)
+    if (!snapshot) {
+      const { data } = await api.get(`/trips/${tripId}/`, { params: { include_route: 1 } })
+      if (disposed) return
+      const { route_detail, ...saved } = data
+      // Compatibilidad con un servidor que aún no devuelve la geometría.
+      const feature = route_detail || (await api.get(`/routes/${saved.route}/`)).data
+      snapshot = { trip: saved, feature, at: Date.now() }
+    }
     if (disposed) return
-    sync(data)
-    const r = (await api.get(`/routes/${trip.value.route}/`)).data
+    sync(snapshot.trip)
+    t0 = snapshot.at
+    info.value = snapshot.feature.properties
+    await nextTick()
     if (disposed) return
-    showRoute(r)
-  } catch (e) { err.value = errMsg(e); return }
+    map = createMap(el.value, { fitRoute: true })
+    showRoute(snapshot.feature)
+    tick = setInterval(() => { now.value = Date.now() }, 1000)
+  } catch (e) {
+    if (disposed) return
+    if ([403, 404].includes(e.response?.status)) clearTrip(tripId)
+    err.value = errMsg(e)
+    return
+  }
   if (!disposed && trip.value.status === 'active') startGps()
 })
 onBeforeUnmount(() => { disposed = true; clearInterval(tick); stopGps(); audio?.close(); map?.remove() })

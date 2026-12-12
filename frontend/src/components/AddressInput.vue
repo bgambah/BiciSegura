@@ -21,7 +21,7 @@
 
 <script setup>
 import { computed, ref, onBeforeUnmount } from 'vue'
-import { api, cachedAddresses, errMsg } from '../lib/api'
+import { api, cachedAddresses, matchingAddresses, errMsg } from '../lib/api'
 
 const props = defineProps({
   id: String, label: String, placeholder: String, modelValue: String, selected: Boolean
@@ -56,7 +56,10 @@ function queue(text) {
     showResults(cached)
     return
   }
-  status.value = 'Buscando direcciones…'
+  const matches = matchingAddresses(q)
+  if (matches.length) showResults(matches)
+  else status.value = 'Buscando direcciones…'
+  const incomplete = /^(?:calle|carrera|cra|avenida|diagonal|transversal)$/i.test(q) || /[#-]$/.test(q)
   timer = setTimeout(async () => {
     const request = new AbortController()
     pending = request
@@ -64,13 +67,14 @@ function queue(text) {
       const { data } = await api.get('/addresses/suggest/', { params: { q }, signal: request.signal, timeout: 5500 })
       if (request.signal.aborted) return
       cachedAddresses(q, data)
-      showResults(data)
+      // No cambiar la opción seleccionada con el teclado mientras llega la respuesta.
+      if (active.value < 0) showResults(data)
     } catch (error) {
-      if (!request.signal.aborted) status.value = errMsg(error)
+      if (!request.signal.aborted && !matches.length) status.value = errMsg(error)
     } finally {
       if (pending === request) pending = undefined
     }
-  }, 220)
+  }, incomplete ? 350 : 150)
 }
 
 function focus() {

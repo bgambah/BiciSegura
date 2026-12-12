@@ -35,6 +35,7 @@
 </template>
 
 <script setup>
+import { startTrip } from '../lib/currentTrip'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createMap, dot, L } from '../lib/map'
@@ -65,6 +66,7 @@ function draw() {
 }
 
 function pick(i) {
+  if (busy.value) return
   lines[cur.value].setStyle({ weight: 4, opacity: 0.45 })
   cur.value = i
   lines[i].setStyle({ weight: 7, opacity: 1 }).bringToFront()
@@ -128,9 +130,13 @@ async function toggleFavorite() {
 }
 
 async function start() {
+  if (busy.value) return
+  const choice = routes.value[cur.value]
   busy.value = true; startErr.value = ''
   try {
-    const { data } = await api.post('/trips/', { route: routes.value[cur.value].id })
+    const { data } = await api.post('/trips/', { route: choice.id })
+    if (disposed) return
+    startTrip(data, choice)
     await router.push(`/recorrido/${data.id}`)
   } catch (e) {
     startErr.value = errMsg(e)
@@ -140,6 +146,7 @@ async function start() {
 }
 
 onMounted(async () => {
+  void import('./RecorridoView.vue').catch(() => {})
   map = createMap(el.value)
   map.on('moveend', () => {
     clearTimeout(layerTimer)

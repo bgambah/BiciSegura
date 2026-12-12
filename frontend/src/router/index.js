@@ -1,3 +1,4 @@
+import { clearTrip } from '../lib/currentTrip'
 import { createRouter, createWebHistory } from 'vue-router'
 
 const router = createRouter({
@@ -18,7 +19,7 @@ const router = createRouter({
 
 router.beforeEach((to) => {
  
-  if (to.path === '/login') { localStorage.removeItem('token'); localStorage.removeItem('refreshToken'); localStorage.removeItem('guest'); return true }
+  if (to.path === '/login') { clearTrip(); localStorage.removeItem('token'); localStorage.removeItem('refreshToken'); localStorage.removeItem('guest'); return true }
   if (!to.meta.bare && !localStorage.getItem('token')) return '/login'
 })
 

@@ -1,0 +1,11 @@
+# Publicar BiciSegura en Render y Neon
+
+La aplicación se sirve desde un único dominio HTTPS. El contenedor compila Vue con la API en `/api` y ejecuta Django con Gunicorn y WhiteNoise. La base PostGIS permanece en Neon. Se usa una base nueva, sin cuentas ni ubicaciones del equipo local.
+
+1. En [Neon](https://console.neon.tech/) crea un proyecto **Free**. En SQL Editor ejecuta `CREATE EXTENSION IF NOT EXISTS postgis;`. En Connect desactiva el pool de conexiones y copia la URL de PostgreSQL sin el comando psql. Mantenla privada.
+2. En [Render](https://dashboard.render.com/) elige **New → Blueprint** y conecta el repositorio `bgambah/BiciSegura`. Selecciona la rama `f-completas` para leer `render.yaml` desde esa rama. Revisa que aparezca solo un servicio web **Free**. Si Render solicita permisos que no tienes, pide acceso al propietario del repositorio.
+3. Pega la URL de Neon únicamente en el secreto `DATABASE_URL`. Aplica el Blueprint. Render genera la clave de Django. El arranque ejecuta las migraciones, limpia registros vencidos e importa las ciclorrutas si faltan. Si el IDU no responde, vuelve a desplegar cuando esté disponible.
+4. Abre la URL HTTPS que asigna Render. Verifica `/api/health/`, el registro, la planificación y la recarga directa de `/login`. Para probar el GPS, abre la URL en el teléfono y permite la ubicación. El primer acceso tras un periodo de inactividad puede tardar. Los despliegues siguientes se inician manualmente en Render.
+5. Para habilitar recuperación de contraseña, verifica un remitente en [Brevo](https://www.brevo.com/). En Environment del servicio de Render agrega `BREVO_API_KEY` y `DEFAULT_FROM_EMAIL` con la dirección verificada, sin nombre adicional. Guarda y reinicia. Prueba el enlace con una cuenta registrada. Sin estas variables la recuperación indica que el correo está pendiente. La configuración de Gmail de Windows permanece local.
+
+No guardes las credenciales en GitHub. Si configuras un dominio propio, define `DJANGO_ALLOWED_HOSTS` con el nombre del dominio y `FRONTEND_URL` con su URL HTTPS. Para una demostración mantén los planes gratuitos y revisa sus cuotas. No se crean trabajadores ni copias de seguridad programadas en Render.

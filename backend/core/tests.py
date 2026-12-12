@@ -34,6 +34,16 @@ class BiciSeguraFlows(TestCase):
             location=Point(-74.08, 4.61, srid=4326),
         )
 
+    def test_compact_nearby_markers_keep_location_and_severity(self):
+        self.client.force_authenticate(self.owner)
+        report = self.report()
+        response = self.client.get('/api/reports/nearby/', {'lat': 4.61, 'lng': -74.08, 'compact': 1})
+        self.assertEqual(response.status_code, 200)
+        feature = response.data['features'][0]
+        self.assertEqual(feature['id'], report.pk)
+        self.assertEqual(list(feature['geometry']['coordinates']), [-74.08, 4.61])
+        self.assertEqual(feature['properties'], {'type': 'pothole', 'severity': 'high'})
+
     def test_profile_requires_password_to_change_email_and_ignores_role(self):
         self.client.force_authenticate(self.owner)
         invalid = self.client.patch('/api/auth/me/', {'email': 'nuevo@example.com'}, format='json')
@@ -147,7 +157,12 @@ class BiciSeguraFlows(TestCase):
         selected = features[0]['id']
         trip = self.client.post('/api/trips/', {'route': selected}, format='json')
         self.assertEqual(trip.status_code, 201, trip.data)
+        url = f"/api/trips/{trip.data['id']}/?include_route=1"
+        detail = self.client.get(url)
+        self.assertEqual(detail.data['route_detail']['id'], selected)
+        self.assertEqual(detail.data['route_detail']['geometry'], features[0]['geometry'])
         self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.get(f'/api/routes/{selected}/').status_code, 404)
         self.assertEqual(self.client.get(f"/api/trips/{trip.data['id']}/").status_code, 404)
 
@@ -343,6 +358,37 @@ class BiciSeguraFlows(TestCase):
                 call_command('load_bikeways', str(source), clear=True, stdout=StringIO())
             self.assertEqual(Bikeway.objects.count(), 1)
 
+class GmailSetupTests(SimpleTestCase):
+    @override_settings(DEBUG=True)
+    @patch('bicisegura_api.gmail.use_local_mail', return_value=True)
+    @patch('builtins.input', return_value='prueba@gmail.com')
+    @patch('core.management.commands.configurar_gmail.getpass', return_value='abcd efgh ijkl mnop')
+    @patch('bicisegura_api.gmail.save_account')
+    @patch('smtplib.SMTP')
+    @patch('smtplib.SMTP_SSL')
+    def test_only_save_after_gmail_accepts_test(self, secure, smtp, save, *_):
+        from smtplib import SMTPAuthenticationError, SMTPServerDisconnected
+
+        client = secure.return_value
+        client.login.side_effect = SMTPAuthenticationError(535, b'rejected')
+        with self.assertRaises(CommandError):
+            call_command('configurar_gmail', stdout=StringIO())
+        save.assert_not_called()
+        smtp.assert_not_called()
+        client.login.side_effect = None
+        call_command('configurar_gmail', stdout=StringIO())
+        self.assertEqual(secure.call_args.args[:2], ('smtp.gmail.com', 465))
+        save.assert_called_once_with('prueba@gmail.com', 'abcdefghijklmnop', 465)
+        save.reset_mock()
+        secure.side_effect = SMTPServerDisconnected('closed')
+        call_command('configurar_gmail', stdout=StringIO(), stderr=StringIO())
+        client = smtp.return_value
+        self.assertEqual(smtp.call_args.args[:2], ('smtp.gmail.com', 587))
+        self.assertTrue(client.starttls.called)
+        self.assertEqual(client.sendmail.call_args.args[1], ['prueba@gmail.com'])
+        save.assert_called_once_with('prueba@gmail.com', 'abcdefghijklmnop', 587)
+
+
 class AddressLookupTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
@@ -375,6 +421,21 @@ class AddressLookupTests(SimpleTestCase):
         self.assertTrue(approximate[0]['approximate'])
         self.assertEqual(approximate[0]['source'], 'photon')
         self.assertNotIn('approximate', adapter.suggestions('Lugar de prueba')[0])
+
+    @patch('core.providers.fetch_json')
+    def test_exact_plate_reuses_block_but_missing_plate_queries_district(self, fetch):
+        fetch.return_value = {'features': [{
+            'geometry': {'coordinates': [-74.03, 4.77]},
+            'properties': {'PDONVIAL': 'CL 186', 'PDOTEXTO': '7 69'},
+        }]}
+        adapter = AddressSearchAdapter()
+        block = adapter.suggestions('Calle 186 # 7')
+        self.assertEqual(adapter.suggestions('CL 186 # 7-69'), block)
+        fetch.assert_called_once()
+        fetch.return_value['features'][0]['properties']['PDOTEXTO'] = '7 70'
+        result = adapter.suggestions('Calle 186 # 7-70')
+        self.assertIn('7-70', result[0]['label'])
+        self.assertEqual(fetch.call_count, 2)
 
     def test_official_boundary_excludes_locations_inside_old_rectangle(self):
         self.assertTrue(inside_bogota(-74.08, 4.61))

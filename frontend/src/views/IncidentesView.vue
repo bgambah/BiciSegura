@@ -193,16 +193,30 @@ async function loadZones() {
   } catch (e) { if (request === revision) msg.value = errMsg(e) }
 }
 
+let coverage, pending
+function cancelBikeways() {
+  clearTimeout(timer)
+  pending?.controller.abort()
+  pending = null
+}
+
 async function loadBikeways() {
+  const bounds = map.getBounds()
+  msg.value = ''
+  if (coverage?.contains(bounds)) return
+  // Pedir un margen permite acercar o desplazar sin volver a descargar los mismos tramos.
+  const area = bounds.pad(0.25)
+  const controller = new AbortController()
+  pending = { controller, area }
   const request = ++revision
-  clear()
   try {
-    const { data } = await api.get('/bikeways/', { params: { bbox: map.getBounds().toBBoxString() } })
-    if (request !== revision) return
-    const feats = data.features || []
-    empty.value = !feats.length
-    layer = L.geoJSON(feats, {
-      style: { color: '#34d399', weight: 2, fillOpacity: 0.45 },
+    const { data } = await api.get('/bikeways/', {
+      params: { bbox: area.toBBoxString() }, signal: controller.signal
+    })
+    if (request !== revision || controller.signal.aborted) return
+    const feats = data.features
+    const next = L.geoJSON(feats, {
+      style: { color: '#10b981', weight: 3, opacity: 0.95, fillOpacity: 0.45, smoothFactor: 0.5 },
       onEachFeature: (f, l) => {
         if (!f.properties?.name) return
         const d = document.createElement('div')
@@ -210,15 +224,29 @@ async function loadBikeways() {
         l.bindPopup(d)
       }
     }).addTo(map)
-  } catch (e) { if (request === revision) msg.value = errMsg(e) }
+    // Mantener la capa anterior hasta que el reemplazo esté en el mapa.
+    if (layer) map.removeLayer(layer)
+    layer = next
+    coverage = area
+    empty.value = !feats.length
+  } catch (e) {
+    if (request === revision && !controller.signal.aborted) msg.value = errMsg(e)
+  } finally {
+    if (pending?.controller === controller) pending = null
+  }
 }
 
 function setTab(k) {
-  clearTimeout(timer)
+  if (tab.value === k && k === 'bici') {
+    if (msg.value) loadBikeways()
+    return
+  }
+  cancelBikeways()
+  coverage = null
   tab.value = k
   if (k === 'inc') loadReports()
   else if (k === 'zonas' || k === 'heat') loadZones()
-  else loadBikeways()
+  else { clear(); loadBikeways() }
 }
 
 onMounted(() => {
@@ -226,16 +254,16 @@ onMounted(() => {
   if (route.query.type === 'accident') tipo.value = ['accident']
   const lat = Number(route.query.lat), lng = Number(route.query.lng)
   if (Number.isFinite(lat) && Number.isFinite(lng)) map.setView([lat, lng], 15)
-  // En ciclorrutas se piden solo las del área visible
   map.on('moveend', () => {
     if (tab.value !== 'bici') return
-    clearTimeout(timer)
-    timer = setTimeout(loadBikeways, 400)
+    if (pending?.area.contains(map.getBounds())) return
+    cancelBikeways()
+    timer = setTimeout(loadBikeways, 150)
   })
   clock = setInterval(() => { now.value = Date.now() }, 15000)
   loadReports()
 })
-onBeforeUnmount(() => { ++revision; clearTimeout(timer); clearInterval(clock); map?.remove() })
+onBeforeUnmount(() => { ++revision; cancelBikeways(); clearInterval(clock); map?.remove() })
 </script>
 
 <style scoped>

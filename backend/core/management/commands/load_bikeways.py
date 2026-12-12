@@ -41,6 +41,7 @@ class Command(BaseCommand):
     help = 'Carga el GeoJSON de ciclorrutas o descarga la red oficial de Bogotá desde el servicio del IDU.'
 
     def add_arguments(self, parser):
+        parser.add_argument('--if-empty', action='store_true', help='Conserva una red ya importada.')
         parser.add_argument('archivo', nargs='?', help='Ruta de un archivo GeoJSON.')
         parser.add_argument('--bogota', action='store_true', help='Importa la fuente oficial y reemplaza la red anterior.')
         parser.add_argument('--srid', type=int, default=4326, help='EPSG de entrada, por defecto 4326.')
@@ -49,6 +50,9 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         if bool(opts['archivo']) == opts['bogota']:
             raise CommandError('Indica un archivo GeoJSON o usa --bogota.')
+        if opts['if_empty'] and Bikeway.objects.exists():
+            self.stdout.write('Ya hay ciclorrutas. Se conservan los datos existentes.')
+            return
         try:
             if opts['bogota']:
                 features = official_features()
@@ -95,6 +99,8 @@ class Command(BaseCommand):
             raise CommandError('No se encontraron geometrías de ciclorruta para cargar.')
 
         with transaction.atomic():
+            if opts['if_empty'] and Bikeway.objects.exists():
+                return
             if opts['clear'] or opts['bogota']:
                 Bikeway.objects.all().delete()
             Bikeway.objects.bulk_create(bikeways, batch_size=500)

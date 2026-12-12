@@ -81,6 +81,13 @@ class UserSerializer(serializers.ModelSerializer):
         return 'Principiante'
 
 
+class NearbyMarkerSerializer(GeoFeatureModelSerializer):
+    class Meta:
+        model = IncidentReport
+        geo_field = 'location'
+        fields = ['id', 'type', 'severity']
+
+
 class IncidentReportSerializer(GeoFeatureModelSerializer):
     description = serializers.CharField(max_length=1000)
     is_mine = serializers.SerializerMethodField()

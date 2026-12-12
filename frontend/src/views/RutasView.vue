@@ -17,12 +17,6 @@
         <div class="seg">
           <button v-for="(l, k) in KINDS" :key="k" type="button" :class="{ on: pref === k }" @click="pref = k; preferenceTouched = true">{{ l }}</button>
         </div>
-        <div v-if="roadOptions">
-          <p class="muted">Al activar estos filtros se consultan los tramos en Valhalla.</p>
-          <label class="row"><input v-model="avoidFastRoads" type="checkbox" style="width:auto" /> Evitar vías rápidas</label>
-          <label class="row"><input v-model="avoidUnpaved" type="checkbox" style="width:auto" /> Evitar vías sin pavimentar</label>
-        </div>
-        <p v-else-if="roadOptions === false" class="muted">Los filtros de superficie y velocidad requieren el servicio avanzado de rutas.</p>
         <p v-if="err" class="err">{{ err }}</p>
         <button class="btn" :disabled="busy" @click="search">{{ busy ? 'Buscando…' : 'Buscar rutas' }}</button>
         <p class="muted small"><a href="https://datosabiertos.bogota.gov.co/dataset/placa-domiciliaria" target="_blank" rel="noopener noreferrer">Direcciones de Catastro Bogotá</a> · <a href="https://github.com/komoot/photon" target="_blank" rel="noopener noreferrer">Lugares de Photon / OpenStreetMap</a></p>
@@ -45,7 +39,6 @@ const el = ref(null)
 const origen = ref(''), destino = ref(''), pref = ref('safest')
 const pO = ref(null), pD = ref(null)  
 const target = ref('o')                
-const roadOptions = ref(null), avoidFastRoads = ref(false), avoidUnpaved = ref(false)
 const busy = ref(false), err = ref('')
 const locating = ref(false)
 let gpsRequest = 0
@@ -105,8 +98,7 @@ async function search() {
   busy.value = true
   try {
     const ids = await searchRoutes({ origin: pO.value, destination: pD.value, preference: pref.value,
-      origin_label: origen.value, destination_label: destino.value,
-      avoid_fast_roads: avoidFastRoads.value, avoid_unpaved: avoidUnpaved.value })
+      origin_label: origen.value, destination_label: destino.value })
     await router.push({ path: '/elegir', query: { ids } })
   } catch (e) {
     err.value = errMsg(e)
@@ -118,9 +110,8 @@ async function search() {
 onMounted(() => {
   map = createMap(el.value)
   api.get('/routes/capabilities/').then(({ data }) => {
-    roadOptions.value = data.road_options
     if (!preferenceTouched) pref.value = data.preference || 'safest'
-  }).catch(() => { roadOptions.value = false })
+  }).catch(() => { /* Se conserva la preferencia predeterminada. */ })
   map.on('click', (e) => {
     setPoint(target.value, e.latlng.lat, e.latlng.lng, 'Punto en el mapa')
     if (target.value === 'o') target.value = 'd'
