@@ -390,7 +390,7 @@
         }
       ],
       "get": {
-        "summary": "Abrir una ruta propia",
+        "summary": "Abrir una ruta propia y recalcular su seguridad",
         "responses": {
           "200": {
             "description": "Operación exitosa",
@@ -401,6 +401,47 @@
                 }
               }
             }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Guardar o quitar una ruta favorita",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "is_favorite"
+                ],
+                "properties": {
+                  "is_favorite": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "is_favorite": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ruta ajena o inexistente"
           }
         }
       }
@@ -488,6 +529,10 @@
                       "paused",
                       "finished"
                     ]
+                  },
+                  "arrived_at_destination": {
+                    "type": "boolean",
+                    "description": "Llegada detectada por GPS al cerrar el recorrido."
                   }
                 }
               }
@@ -886,7 +931,7 @@
         "summary": "Consultar estadísticas como administrador",
         "responses": {
           "200": {
-            "description": "Operación exitosa"
+            "description": "Incluye actividad de los últimos 30 días, zonas con accidentes, proporción de llegadas y error medio del tiempo estimado."
           }
         }
       }
@@ -1069,6 +1114,43 @@
           }
         }
       }
+    },
+    "/routes/favorites/": {
+      "get": {
+        "summary": "Listar rutas favoritas propias",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "distance_m": {
+                        "type": "integer"
+                      },
+                      "origin_label": {
+                        "type": "string"
+                      },
+                      "destination_label": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1181,6 +1263,9 @@
               },
               "kind": {
                 "type": "string"
+              },
+              "is_favorite": {
+                "type": "boolean"
               }
             }
           }

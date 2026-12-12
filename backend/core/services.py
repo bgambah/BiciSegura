@@ -108,11 +108,8 @@ def _bikeway_pct(path, coverage):
     return min(100, round(100 * path.intersection(coverage).length / length)) if length else 0
 
 
-def plan_routes(origin, dest, provider=None):
-
-    from .models import Bikeway, Route
-
-    candidates = (provider or BicycleRoutingAdapter()).candidates(origin, dest)
+def _score_paths(candidates):
+    from .models import Bikeway
     points = [point for candidate in candidates for point in candidate['coords']]
     lngs, lats = zip(*points)
     pad = 0.002  
@@ -129,25 +126,63 @@ def plan_routes(origin, dest, provider=None):
             coverage = _bikeway_coverage(bbox, paths, to_meters)
         reports = [(Point(lng, lat, srid=4326).transform(to_meters, clone=True), weight)
                    for lng, lat, weight in reports]
-    scored = [
-        {
-            **candidate,
-            'safety_index': _safety_index(path, reports, coverage),
-            'duration_s': max(candidate['duration_s'], round(candidate['distance_m'] / (REFERENCE_SPEED_KMH / 3.6))),
-            'bikeway_pct': _bikeway_pct(path, coverage) if has_bikeways else None,
-        }
-        for candidate, path in zip(candidates, paths)
+    return [
+        (_safety_index(path, reports, coverage), _bikeway_pct(path, coverage) if has_bikeways else None)
+        for path in paths
     ]
+
+
+def refresh_route_metrics(routes):
+    if routes:
+        scores = _score_paths([{'coords': route.path.coords} for route in routes])
+        for route, (safety, coverage) in zip(routes, scores):
+            route.safety_index = safety
+            route.bikeway_pct = coverage
+    return routes
+
+
+def cycling_speed(user=None):
+    if user is None:
+        return REFERENCE_SPEED_KMH
+    fitness_adjustment = {'beginner': -2, 'intermediate': 0, 'advanced': 3}
+    bike_type = user.bicycle_type.casefold()
+    bike_adjustment = {
+        'ruta': 2, 'carretera': 2, 'road': 2, 'montaña': -1, 'montana': -1,
+        'mtb': -1, 'eléctrica': 3, 'electrica': 3, 'plegable': -2,
+    }
+    adjustment = next((value for label, value in bike_adjustment.items() if label in bike_type), 0)
+    return REFERENCE_SPEED_KMH + fitness_adjustment.get(user.fitness_level, 0) + adjustment
+
+
+def plan_routes(origin, dest, provider=None, user=None):
+    from .models import Route
+
+    candidates = (provider or BicycleRoutingAdapter()).candidates(origin, dest)
+    scores = _score_paths(candidates)
+    speed = cycling_speed(user)
+    scored = []
+    for candidate, (safety, coverage) in zip(candidates, scores):
+        route = {
+            **candidate,
+            'safety_index': safety,
+            'bikeway_pct': coverage,
+            'duration_s': max(round(candidate['duration_s'] * REFERENCE_SPEED_KMH / speed),
+                              round(candidate['distance_m'] / (speed / 3.6))),
+        }
+        scored.append(route)
     winners = [(kind, min(scored, key=rank)) for kind, rank in ROUTE_STRATEGIES.items()]
     preferred_paths = {id(candidate) for _, candidate in winners}
     others = [(Route.Kind.OTHER, candidate) for candidate in scored if id(candidate) not in preferred_paths]
     return winners + others
 
 
-def unsafe_zones(threshold=UNSAFE_THRESHOLD, reports=None, include_all=False):
+def unsafe_zones(threshold=UNSAFE_THRESHOLD, reports=None, include_all=False, bbox=None):
     """GeoJSON con las celdas (~550 m) cuyo índice de seguridad es menor que `threshold`."""
     if reports is None:
-        reports = _load_reports(recent_only=include_all)
+        if bbox:
+            west, south, east, north = bbox
+            bbox = (west - CELL_DEG, south - CELL_DEG, east + CELL_DEG, north + CELL_DEG)
+        reports = _load_reports(bbox=bbox, recent_only=include_all)
     cells = {}
     for lng, lat, weight in reports:
         c = cells.setdefault((math.floor(lng / CELL_DEG), math.floor(lat / CELL_DEG)), [0.0, 0])

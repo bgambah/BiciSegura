@@ -30,12 +30,20 @@
             <span>{{ KINDS[item.kind] || 'Alternativa' }}</span><strong>{{ item.total }}</strong>
           </div>
         </div>
-        <h2>Zonas con más incidentes</h2>
+        <h2>Efectividad del enrutamiento</h2>
+        <p v-if="stats.routing_effectiveness.arrival_pct == null" class="muted">Todavía no hay recorridos con llegada registrada.</p>
+        <div v-else class="card">
+          <p>{{ stats.routing_effectiveness.arrival_pct }} % llegó al destino ({{ stats.routing_effectiveness.arrivals }} de {{ stats.routing_effectiveness.tracked_trips }} recorridos cerrados).</p>
+          <p v-if="stats.routing_effectiveness.mean_time_error_s != null">
+            Diferencia media entre tiempo estimado y real en las llegadas: {{ clockText(stats.routing_effectiveness.mean_time_error_s) }}.
+          </p>
+        </div>
+        <h2>Zonas con más accidentes reportados</h2>
         <p v-if="!stats.hotspots.length" class="muted">Aún no hay concentraciones registradas.</p>
         <div v-else class="card">
           <div v-for="spot in stats.hotspots" :key="spot.lat + ',' + spot.lng" class="row admin-between">
             <RouterLink :to="{path:'/incidentes', query:{lat:spot.lat, lng:spot.lng}}">{{ spot.lat }}, {{ spot.lng }}</RouterLink>
-            <strong>{{ spot.total }} reportes</strong>
+            <strong>{{ spot.total }} accidentes</strong>
           </div>
         </div>
       </section>
@@ -123,11 +131,12 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, errMsg, KINDS } from '../lib/api'
+import { api, errMsg, KINDS, clockText } from '../lib/api'
 import { TYPES, SEVERITY } from '../lib/map'
 
 const SECTIONS = { stats: 'Estadísticas', reports: 'Moderación', users: 'Cuentas' }
-const METRICS = { users: 'Cuentas', active_users: 'Cuentas activas', reports: 'Reportes',
+const METRICS = { users: 'Cuentas', active_users: 'Cuentas habilitadas',
+  recent_active_users: 'Usuarios activos en los últimos 30 días', reports: 'Reportes',
   pending_reports: 'Reportes por revisar', finished_trips: 'Recorridos finalizados', bikeways: 'Tramos de ciclorruta' }
 const REPORT_STATES = { active: 'Activo', resolved: 'Resuelto', expired: 'Expirado', moderated: 'Retirado' }
 const USER_STATES = { active: 'Activa', suspended: 'Suspendida', terminated: 'Dada de baja' }

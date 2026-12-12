@@ -182,6 +182,7 @@ class Route(models.Model):
     path = models.LineStringField(srid=4326)
     distance_m = models.IntegerField()
     duration_s = models.IntegerField()
+    is_favorite = models.BooleanField(default=False)
     safety_index = models.SmallIntegerField()   # 0 (peligrosa) a 100 (segura)
     bikeway_pct = models.SmallIntegerField(null=True, default=None)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='routes')
@@ -202,6 +203,8 @@ class Trip(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     # Cronómetro: segundos en marcha ya cerrados (sin pausas) y desde cuándo corre el tramo activo
     accumulated_s = models.PositiveIntegerField(default=0)
+    planned_duration_s = models.PositiveIntegerField(null=True, blank=True)
+    arrived_at_destination = models.BooleanField(null=True, default=None)
     resumed_at = models.DateTimeField(null=True, blank=True)
     route_options = models.JSONField(default=dict, blank=True)
 

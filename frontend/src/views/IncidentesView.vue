@@ -6,14 +6,18 @@
       <button v-for="(l, k) in TABS" :key="k" :class="{ on: tab === k }" @click="setTab(k)">{{ l }}</button>
     </div>
     <div v-if="tab === 'inc'" class="row">
-      <select v-model="tipo" @change="loadReports">
-        <option value="">Todos los tipos</option>
-        <option v-for="t in TYPES" :key="t.v" :value="t.v">{{ t.l }}</option>
-      </select>
-      <select v-model="severity" aria-label="Severidad" @change="loadReports">
-        <option value="">Cualquier severidad</option>
-        <option v-for="(name, value) in SEVERITY" :key="value" :value="value">{{ name }}</option>
-      </select>
+      <details class="card">
+        <summary>Tipos de incidente</summary>
+        <label v-for="t in TYPES" :key="t.v" class="row">
+          <input v-model="tipo" type="checkbox" :value="t.v" style="width:auto" @change="loadReports" /> {{ t.l }}
+        </label>
+      </details>
+      <details class="card">
+        <summary>Severidad</summary>
+        <label v-for="(name, value) in SEVERITY" :key="value" class="row">
+          <input v-model="severity" type="checkbox" :value="value" style="width:auto" @change="loadReports" /> {{ name }}
+        </label>
+      </details>
       <select v-model="dias" @change="loadReports">
         <option value="">Cualquier fecha</option>
         <option value="1">Hoy</option>
@@ -28,8 +32,9 @@
         <template v-if="tab === 'inc'">
           <div v-if="sel" class="card">
             <b>{{ label(sel.type) }}</b> <span class="sev">Severidad {{ SEVERITY[sel.severity]?.toLowerCase() }}</span>
+            <p>Estado: {{ REPORT_STATE[sel.state] }}</p>
             <p>{{ sel.description || 'Sin descripción' }}</p>
-            <p class="muted">Reportado {{ new Date(sel.created_at).toLocaleString('es-CO') }}</p>
+            <p class="muted">Reportado {{ reportAge(sel.created_at) }} · {{ new Date(sel.created_at).toLocaleString('es-CO') }}</p>
             <div class="row">
               <button class="btn ghost sm" :class="{ chosen: sel.my_vote === 'confirm' }" :disabled="sel.is_mine || busy || wait > 0" @click="vote('confirm')">Sigue ocurriendo ({{ sel.confirmation_count }})</button>
               <button class="btn ghost sm" :class="{ chosen: sel.my_vote === 'solve' }" :disabled="sel.is_mine || busy || wait > 0" @click="vote('solve')">Ya se solucionó ({{ sel.solved_count }})</button>
@@ -51,6 +56,7 @@
             <button v-else-if="!sel.is_mine" class="btn ghost sm" @click="flagging = true">Denunciar reporte</button>
 
           </div>
+          <p v-else-if="empty" class="muted" role="status">No hay incidentes que coincidan con los filtros.</p>
           <p v-else class="muted">{{ count }} incidentes activos. Toca un marcador para ver el detalle.</p>
           <router-link to="/reportar" class="btn">Reportar un incidente</router-link>
         </template>
@@ -76,7 +82,8 @@ import { api, errMsg } from '../lib/api'
 
 const route = useRoute()
 const TABS = { inc: 'Incidentes', zonas: 'Zonas inseguras', heat: 'Calor', bici: 'Ciclorrutas' }
-const el = ref(null), tab = ref('inc'), tipo = ref(''), dias = ref(''), severity = ref('')
+const REPORT_STATE = { active: 'Activo', resolved: 'Resuelto', expired: 'Expirado', moderated: 'Moderado' }
+const el = ref(null), tab = ref('inc'), tipo = ref([]), dias = ref(''), severity = ref([])
 const sel = ref(null), count = ref(0), busy = ref(false), msg = ref(''), empty = ref(false)
 const flagging = ref(false), flagReason = ref('')
 let map, layer, timer, clock, revision = 0
@@ -89,6 +96,14 @@ function lock(secs) { now.value = Date.now(); unlockAt.value = now.value + (secs
 
 const label = (v) => TYPES.find((t) => t.v === v)?.l || v
 
+function reportAge(created) {
+  const minutes = Math.max(0, Math.floor((now.value - new Date(created).getTime()) / 60000))
+  if (minutes < 1) return 'hace menos de un minuto'
+  if (minutes < 60) return `hace ${minutes} min`
+  if (minutes < 1440) return `hace ${Math.floor(minutes / 60)} h`
+  return `hace ${Math.floor(minutes / 1440)} d`
+}
+
 function clear() {
   if (layer) { map.removeLayer(layer); layer = null }
   sel.value = null; msg.value = ''; empty.value = false
@@ -99,10 +114,11 @@ async function loadReports() {
   const request = ++revision
   clear()
   try {
-    const { data } = await api.get('/reports/', { params: { type: tipo.value || undefined, days: dias.value || undefined, severity: severity.value || undefined } })
+    const { data } = await api.get('/reports/', { params: { type: tipo.value.join(',') || undefined, days: dias.value || undefined, severity: severity.value.join(',') || undefined } })
     if (request !== revision) return
     const feats = data.features || []
     count.value = feats.length
+    empty.value = !feats.length
     layer = L.geoJSON(feats, {
       pointToLayer: (f, ll) => L.marker(ll, { icon: iconFor(f.properties.type) }),
       onEachFeature: (f, l) => l.on('click', () => {

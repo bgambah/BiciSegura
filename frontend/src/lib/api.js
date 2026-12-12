@@ -65,21 +65,14 @@ export const tone = (i) => (i >= 70 ? 'ok' : i >= 40 ? 'warn' : 'bad')
 
 
 const routeId = (feature) => String(feature.id ?? feature.properties?.id)
-let lastSearch
 
 export async function searchRoutes(query) {
-  const token = localStorage.getItem('token')
   const { data } = await api.post('/routes/search/', query)
   const features = data.features || data
-  const ids = features.map(routeId).join(',')
-  lastSearch = { token, ids, features }
-  return ids
+  return features.map(routeId).join(',')
 }
 
 export async function loadRouteChoices(ids) {
-  if (lastSearch?.ids === ids && lastSearch.token === localStorage.getItem('token')) {
-    return lastSearch.features
-  }
   return Promise.all(ids.split(',').filter(Boolean).map(async (id) => {
     const { data } = await api.get('/routes/' + id + '/')
     return { ...data, id }

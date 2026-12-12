@@ -127,16 +127,17 @@ class RouteSerializer(GeoFeatureModelSerializer):
     class Meta:
         model = Route
         geo_field = 'path'
-        fields = ['id', 'kind', 'distance_m', 'duration_s', 'safety_index', 'bikeway_pct', 'origin', 'destination']
+        fields = ['id', 'kind', 'distance_m', 'duration_s', 'safety_index', 'bikeway_pct', 'origin', 'destination', 'is_favorite']
 
 
 class TripSerializer(serializers.ModelSerializer):
+    arrived_at_destination = serializers.BooleanField(read_only=True)
     # Segundos de recorrido hasta este momento, sin contar las pausas (el servidor es quien cuenta)
     elapsed_s = serializers.SerializerMethodField()
 
     class Meta:
         model = Trip
-        fields = ['id', 'route', 'name', 'status', 'started_at', 'finished_at', 'elapsed_s']
+        fields = ['id', 'route', 'name', 'status', 'started_at', 'finished_at', 'elapsed_s', 'arrived_at_destination']
         read_only_fields = ['id', 'started_at', 'finished_at', 'elapsed_s']
 
     def validate_route(self, route):

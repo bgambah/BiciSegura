@@ -19,13 +19,13 @@ from .models import User, IncidentReport, ReportFlag, ReportSubmission, ReportVo
 from .report_lifecycle import active_reports
 from .rules import DEVIATION_M, DUPLICATE_RADIUS_M, DUPLICATE_WINDOW, REPORTS_PER_HOUR, SOLVE_THRESHOLD, UNSAFE_THRESHOLD
 from .permissions import ReportAccess
-from .providers import AddressSearchAdapter, MapServiceUnavailable, NoCyclingRoute, ValhallaBicycleAdapter, inside_bogota
+from .providers import AddressSearchAdapter, MapServiceUnavailable, NoCyclingRoute, NoMatchingCyclingRoute, ValhallaBicycleAdapter, inside_bogota
 from .serializers import (
     UserRegistrationSerializer, UserSerializer, IncidentReportSerializer,
     RouteSerializer, TripSerializer, BikewaySerializer, ReportFlagSerializer,
 )
 from .route_strategies import ROUTE_STRATEGIES
-from .services import plan_routes, unsafe_zones
+from .services import plan_routes, refresh_route_metrics, unsafe_zones
 
 
 
@@ -231,11 +231,15 @@ class RouteCapabilitiesView(APIView):
         return Response({'road_options': bool(settings.VALHALLA_ROUTE_URL)})
 
 
-def routing_adapter(options):
+def routing_adapter(options, user):
+    if settings.VALHALLA_ROUTE_URL:
+        return ValhallaBicycleAdapter(
+            avoid_fast_roads=options.get('avoid_fast_roads', False),
+            avoid_unpaved=options.get('avoid_unpaved', False),
+            bicycle_type=user.bicycle_type, fitness=user.fitness_level,
+        )
     if any(options.values()):
-        if not settings.VALHALLA_ROUTE_URL:
-            raise ValidationError({'detail': 'Las preferencias de vía requieren configurar Valhalla.'})
-        return ValhallaBicycleAdapter(**options)
+        raise ValidationError({'detail': 'Las preferencias de vía requieren configurar Valhalla.'})
     return None
 
 
@@ -255,9 +259,11 @@ class RouteSearchView(APIView):
         options = {key: request.data.get(key, False) for key in ('avoid_fast_roads', 'avoid_unpaved')}
         if any(type(value) is not bool for value in options.values()):
             raise ValidationError({'detail': 'Las preferencias de vía deben ser verdadero o falso.'})
-        provider = routing_adapter(options)
+        provider = routing_adapter(options, request.user)
         try:
-            plans = plan_routes(origin, dest, provider=provider)
+            plans = plan_routes(origin, dest, provider=provider, user=request.user)
+        except NoMatchingCyclingRoute:
+            return Response({'detail': 'No encontramos una alternativa que cumpla las restricciones de vía seleccionadas.'}, status=422)
         except NoCyclingRoute:
             return Response({'detail': 'No encontramos una conexión en bicicleta. Mueve los puntos hacia una vía cercana.'}, status=422)
         except MapServiceUnavailable:
@@ -334,9 +340,35 @@ class RouteDetailView(generics.RetrieveAPIView):
     serializer_class = RouteSerializer
     permission_classes = [permissions.IsAuthenticated]
 
+    def retrieve(self, request, *args, **kwargs):
+        route = self.get_object()
+        refresh_route_metrics([route])
+        return Response(self.get_serializer(route).data)
+
+    def patch(self, request, pk):
+        favorite = request.data.get('is_favorite')
+        if type(favorite) is not bool:
+            raise ValidationError({'detail': 'Indica si la ruta es favorita.'})
+        route = generics.get_object_or_404(Route.objects.filter(created_by=request.user), pk=pk)
+        Route.objects.filter(pk=route.pk).update(is_favorite=favorite)
+        return Response({'is_favorite': favorite})
+
     def get_queryset(self):
         user = self.request.user
         return Route.objects.filter(Q(created_by=user) | Q(trips__user=user)).distinct()
+
+
+class RouteFavoritesView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        favorites = Route.objects.filter(created_by=request.user, is_favorite=True).select_related('search')
+        return Response([
+            {'id': route.pk, 'kind': route.kind, 'distance_m': route.distance_m,
+             'origin_label': route.search.origin_label if route.search else '',
+             'destination_label': route.search.destination_label if route.search else ''}
+            for route in favorites.order_by('-created_at', '-pk')
+        ])
 
 
 class TripViewSet(viewsets.ModelViewSet):
@@ -358,7 +390,7 @@ class TripViewSet(viewsets.ModelViewSet):
         route = serializer.validated_data['route']
         if route.created_by_id not in (None, self.request.user.pk):
             raise PermissionDenied('Esta ruta pertenece a otra cuenta.')
-        serializer.save(user=self.request.user, resumed_at=timezone.now(),
+        serializer.save(user=self.request.user, resumed_at=timezone.now(), planned_duration_s=route.duration_s,
                         route_options=route.search.route_options if route.search_id else {})
 
     def perform_update(self, serializer):
@@ -375,7 +407,10 @@ class TripViewSet(viewsets.ModelViewSet):
             if new == Trip.Status.ACTIVE:
                 extra['resumed_at'] = now
             if new == Trip.Status.FINISHED:
-                extra['finished_at'] = now
+                arrived = self.request.data.get('arrived_at_destination', False)
+                if type(arrived) is not bool:
+                    raise ValidationError({'detail': 'La confirmación de llegada debe ser un booleano.'})
+                extra.update(finished_at=now, arrived_at_destination=arrived)
         serializer.save(**extra)
 
 
@@ -399,7 +434,9 @@ class TripViewSet(viewsets.ModelViewSet):
         if route_distance_m(origin, source.path.coords) <= DEVIATION_M or origin == destination:
             return Response(status=204)
         try:
-            plans = plan_routes(origin, destination, provider=routing_adapter(trip.route_options))
+            plans = plan_routes(origin, destination, provider=routing_adapter(trip.route_options, request.user), user=request.user)
+        except NoMatchingCyclingRoute:
+            return Response({'detail': 'No hay una alternativa desde tu ubicación que cumpla las restricciones de vía.'}, status=422)
         except NoCyclingRoute:
             return Response({'detail': 'No hay un trazado alternativo desde tu ubicación.'}, status=422)
         except MapServiceUnavailable:
@@ -423,7 +460,8 @@ class UnsafeZonesView(APIView):
     def get(self, request):
         raw = request.query_params.get('threshold', str(UNSAFE_THRESHOLD))
         threshold = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 3 else UNSAFE_THRESHOLD
-        return Response(unsafe_zones(threshold, include_all=request.query_params.get('heat') == '1'))
+        heat = request.query_params.get('heat') == '1'
+        return Response(unsafe_zones(threshold, include_all=heat, bbox=parse_bbox(request) if heat else None))
 
 
 class BikewayListView(generics.ListAPIView):
@@ -435,15 +473,22 @@ class BikewayListView(generics.ListAPIView):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        bbox = self.request.query_params.get('bbox')
+        bbox = parse_bbox(self.request)
         if bbox:
-            try:
-                west, south, east, north = (float(v) for v in bbox.split(','))
-                if not all(map(math.isfinite, (west, south, east, north))) or west >= east or south >= north:
-                    raise ValueError
-                polygon = Polygon.from_bbox((west, south, east, north))
-                polygon.srid = 4326
-            except (ValueError, TypeError):
-                raise ValidationError({'bbox': 'Envía minLng,minLat,maxLng,maxLat.'})
+            polygon = Polygon.from_bbox(bbox)
+            polygon.srid = 4326
             qs = qs.filter(path__intersects=polygon)
         return qs
+
+
+def parse_bbox(request):
+    raw = request.query_params.get('bbox')
+    if not raw:
+        return None
+    try:
+        west, south, east, north = (float(value) for value in raw.split(','))
+        if not all(map(math.isfinite, (west, south, east, north))) or west >= east or south >= north:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValidationError({'bbox': 'Envía minLng,minLat,maxLng,maxLat.'})
+    return west, south, east, north

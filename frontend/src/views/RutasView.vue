@@ -1,6 +1,8 @@
 <template>
   <div class="page">
     <h1>¿A dónde pedaleamos?</h1>
+    <p v-if="route.query.recorrido === 'llegada'" role="status">Llegaste a tu destino. Recorrido guardado.</p>
+    <p v-else-if="route.query.recorrido === 'finalizado'" role="status">Recorrido guardado.</p>
     <p class="muted">Encuentra una ruta más segura por Bogotá.</p>
     <div class="split">
       <div class="card">
@@ -16,9 +18,10 @@
           <button v-for="(l, k) in KINDS" :key="k" type="button" :class="{ on: pref === k }" @click="pref = k; preferenceTouched = true">{{ l }}</button>
         </div>
         <div v-if="roadOptions">
-          <label class="row"><input v-model="avoidFastRoads" type="checkbox" style="width:auto" /> Priorizar vías tranquilas</label>
-          <label class="row"><input v-model="avoidUnpaved" type="checkbox" style="width:auto" /> Priorizar pavimento</label>
+          <label class="row"><input v-model="avoidFastRoads" type="checkbox" style="width:auto" /> Evitar vías rápidas</label>
+          <label class="row"><input v-model="avoidUnpaved" type="checkbox" style="width:auto" /> Evitar vías sin pavimentar</label>
         </div>
+        <p v-else-if="roadOptions === false" class="muted">Los filtros de superficie y velocidad requieren el servicio avanzado de rutas.</p>
         <p v-if="err" class="err">{{ err }}</p>
         <button class="btn" :disabled="busy" @click="search">{{ busy ? 'Buscando…' : 'Buscar rutas' }}</button>
         <p class="muted small"><a href="https://datosabiertos.bogota.gov.co/dataset/placa-domiciliaria" target="_blank" rel="noopener noreferrer">Direcciones de Catastro Bogotá</a> · <a href="https://github.com/komoot/photon" target="_blank" rel="noopener noreferrer">Lugares de Photon / OpenStreetMap</a></p>
@@ -31,17 +34,17 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AddressInput from '../components/AddressInput.vue'
 import { createMap, dot } from '../lib/map'
 import { api, errMsg, KINDS, searchRoutes } from '../lib/api'
 
-const router = useRouter()
+const route = useRoute(), router = useRouter()
 const el = ref(null)
 const origen = ref(''), destino = ref(''), pref = ref('safest')
 const pO = ref(null), pD = ref(null)  
 const target = ref('o')                
-const roadOptions = ref(false), avoidFastRoads = ref(false), avoidUnpaved = ref(false)
+const roadOptions = ref(null), avoidFastRoads = ref(false), avoidUnpaved = ref(false)
 const busy = ref(false), err = ref('')
 let preferenceTouched = false
 let map

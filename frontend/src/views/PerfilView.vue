@@ -46,6 +46,13 @@
         </div>
       </div>
 
+      <h2>Rutas favoritas</h2>
+      <p v-if="loaded && !favorites.length" class="muted">Guarda una ruta desde la comparación para encontrarla aquí.</p>
+      <RouterLink v-for="favorite in favorites" :key="favorite.id" class="card rcard"
+                  :to="{ path: '/elegir', query: { ids: String(favorite.id) } }">
+        <b>{{ favorite.origin_label || 'Origen en el mapa' }} → {{ favorite.destination_label || 'Destino en el mapa' }}</b>
+        <div class="muted">{{ KINDS[favorite.kind] || 'Alternativa' }} · {{ kmText(favorite.distance_m) }}</div>
+      </RouterLink>
       <h2>Búsquedas recientes</h2>
       <p v-if="loaded && !searches.length" class="muted">Todavía no tienes búsquedas guardadas.</p>
       <RouterLink v-for="item in searches" :key="item.id" class="card rcard"
@@ -106,14 +113,14 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, errMsg, STATUS, KINDS, clockText } from '../lib/api'
+import { api, errMsg, STATUS, KINDS, clockText, kmText } from '../lib/api'
 import { TYPES, SEVERITY } from '../lib/map'
 
 const FITNESS = { beginner: 'Principiante', intermediate: 'Intermedia', advanced: 'Avanzada' }
 const ROLE = { cyclist: 'Ciclista', administrator: 'Administrador' }
 const REPORT_STATE = { active: 'Activo', resolved: 'Resuelto', expired: 'Expirado', moderated: 'Retirado' }
 const router = useRouter()
-const searches = ref([]), deletePassword = ref(''), accountError = ref('')
+const favorites = ref([]), searches = ref([]), deletePassword = ref(''), accountError = ref('')
 const me = ref(null), trips = ref([]), reports = ref([]), err = ref(''), message = ref('')
 const loaded = ref(false), busy = ref(false), editing = ref(false), profile = ref({})
 const reportEdit = ref(null), reportDraft = ref({})
@@ -199,7 +206,10 @@ async function deleteAccount() {
 
 onMounted(async () => {
   try {
-    const [m, t, history] = await Promise.all([api.get('/auth/me/'), api.get('/trips/'), api.get('/routes/history/'), loadReports()])
+    const [m, t, history, saved] = await Promise.all([
+      api.get('/auth/me/'), api.get('/trips/'), api.get('/routes/history/'), api.get('/routes/favorites/'), loadReports()
+    ])
+    favorites.value = saved.data
     searches.value = history.data
     me.value = m.data
     trips.value = t.data.results || t.data

@@ -17,7 +17,7 @@ Alcance basado en los RF, RNF, historias y anexo de [Workshop 1](Workshop_1.pdf)
 | RF-09 | Implementado | GPS para el origen y la ubicación de un reporte. |
 | RF-10 | Implementado | Alternativas ciclistas de OSRM, con Valhalla opcional. El motor cartográfico decide cuántas alternativas viables devuelve. |
 | RF-11 | Implementado | Comparación de distancia, tiempo, seguridad y cobertura. |
-| RF-12 | Configurable | Tres estrategias de ordenamiento. Valhalla permite priorizar vías tranquilas y superficies adecuadas. Sus opciones influyen en el costo, así que el resultado puede contener un tramo desfavorable. |
+| RF-12 | Configurable | Tres estrategias de ordenamiento. Los filtros de vía requieren una instancia Valhalla con `route` y `trace_attributes`. Se verifican superficie y velocidad en los tramos de las alternativas. |
 | RF-13 | Parcial | Cobertura calculada con la capa del IDU y tiempo con referencia de 15 km/h y duración del motor. El ajuste explícito por pendientes mayores al 5 % necesita cotas de elevación. La cobertura oficial necesita la importación inicial. |
 | RF-14 | Implementado | Índice por tramos con pesos por severidad y tipo, antigüedad, confirmaciones y cobertura ciclista. Combina 70 % del promedio ponderado por distancia y 30 % del tramo de menor puntuación. |
 | RF-15 | Implementado | Escala 0–100 con número visible y cortes 70/40. |
@@ -26,7 +26,7 @@ Alcance basado en los RF, RNF, historias y anexo de [Workshop 1](Workshop_1.pdf)
 | RF-18 | Requiere datos | Capa activable en Incidentes y en la comparación, sujeta a que se cargue el dataset oficial. |
 | RF-19 | Implementado | Celdas de concentración de reportes recientes y zonas con índice inferior a 40. |
 | RF-20 | Implementado | Inicio, pausa, reanudación y finalización, con cronómetro y posición GPS. |
-| RF-21 | Implementado | Alertas a 300 m. Tras dos lecturas fiables fuera de la ruta, el sistema recalcula hacia el mismo destino y conserva el recorrido y su cronómetro. |
+| RF-21 | Implementado | Alertas a 300 m, con consulta cada cinco segundos durante recorridos activos. Tras dos lecturas fiables fuera de la ruta, el sistema recalcula hacia el mismo destino y conserva el recorrido y su cronómetro. |
 | RF-22 | Implementado | Ubicación, tipo, severidad y descripción validados en la API. |
 | RF-23 | Implementado | Hasta 5 envíos por hora, aun si se borran reportes. Advierte de coincidencias del mismo tipo a 50 m durante 24 horas y permite confirmar el existente. |
 | RF-24 | Implementado | Un voto vigente por cuenta y reporte. Tres votos distintos de solución resuelven el incidente. |
@@ -34,7 +34,7 @@ Alcance basado en los RF, RNF, historias y anexo de [Workshop 1](Workshop_1.pdf)
 | RF-26 | Implementado | Denuncia de reporte ajeno con motivo y control de duplicados. |
 | RF-27 | Implementado | Búsqueda, suspensión, reactivación y baja. |
 | RF-28 | Implementado | Validación, edición y retiro moderado, con revisión de denuncias. |
-| RF-29 | Implementado | Estadísticas de cuentas, reportes, zonas, recorridos y elecciones de tipo de ruta. |
+| RF-29 | Implementado | Estadísticas de cuentas, actividad reciente, zonas con accidentes reportados, elección de rutas, proporción de llegadas y error medio del tiempo estimado. |
 
 ## Requisitos no funcionales
 

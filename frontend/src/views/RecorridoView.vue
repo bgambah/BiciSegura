@@ -50,10 +50,11 @@
           </button>
           <span v-if="alertError" class="muted" role="status">{{ alertError }}</span>
         </div>
-        <p v-if="gps === false" class="muted">No tenemos tu ubicación. Mostramos los incidentes cerca del inicio de la ruta.</p>
+        <p v-if="gps === false" class="muted">Perdimos la ubicación GPS. Las alertas se reanudarán al recuperar la señal.</p>
         <p v-if="trip?.status !== 'active' && trip" class="muted">Los peligros se actualizan mientras el recorrido está en marcha.</p>
-        <p v-else-if="!hazards.length" class="muted">No hay incidentes activos a menos de 300 m.</p>
-        <div v-for="h in hazards" :key="h.id" class="card" style="margin-top:.6rem">
+        <p v-else-if="gps && !hazards.length && !hazardNotice" class="muted">No hay incidentes activos a menos de 300 m.</p>
+        <p v-if="hazardNotice" role="status">{{ hazardNotice }}</p>
+        <div v-for="h in hazards.slice(0, 5)" :key="h.id" class="card" style="margin-top:.6rem">
           <b>{{ h.label }}</b> <span class="muted">a {{ h.dist }} m</span>
           <div class="muted">Severidad {{ SEVERITY[h.severity]?.toLowerCase() }}</div>
         </div>
@@ -65,11 +66,11 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { createMap, dot, iconFor, L, TYPES, SEVERITY } from '../lib/map'
 import { api, errMsg, STATUS, kmText, minText, tone, clockText } from '../lib/api'
 
-const route = useRoute()
+const route = useRoute(), router = useRouter()
 const el = ref(null), trip = ref(null), info = ref(null), hazards = ref([])
 const err = ref(''), busy = ref(false)
 const gps = ref(null)   // null: esperando, true: con GPS, false: sin GPS
@@ -104,7 +105,12 @@ async function saveName() {
   }
 }
 
-let map, watchId, pin, group, last = 0, here = null, startPt = null
+let map, watchId, pin, group, here = null, destination, arrivalRadius
+let hazardTimer, hazardPending = false
+const hazardNotice = ref('')
+const seenHazards = new Set()
+const HAZARD_REFRESH_MS = 5000
+const ARRIVAL_RADIUS_M = 40
 let audio
 let disposed = false, hazardRequest = 0
 const navigationNotice = ref('')
@@ -149,12 +155,12 @@ function notifyHazards() {
 
 
 async function loadHazards() {
-  if (!here || trip.value?.status !== 'active') return
-  last = Date.now()
+  if (!here || hazardPending || trip.value?.status !== 'active') return
+  hazardPending = true
   const request = ++hazardRequest
   const position = here
   try {
-    const { data } = await api.get('/reports/nearby/', { params: { lat: here.lat, lng: here.lng, radius: 300 } })
+    const { data } = await api.get('/reports/nearby/', { params: { lat: here.lat, lng: here.lng, radius: 300 }, timeout: 4500 })
     if (disposed || request !== hazardRequest || trip.value?.status !== 'active') return
     const feats = data.features || []
     if (group) map.removeLayer(group)
@@ -171,9 +177,21 @@ async function loadHazards() {
         severity: f.properties.severity,
         dist: Math.round(me.distanceTo([lat, lng]))
       }
-    }).sort((a, b) => a.dist - b.dist).slice(0, 5)
-    if (gps.value) notifyHazards()
-  } catch (e) { console.error('Error cargando peligros cercanos:', e) }
+    }).sort((a, b) => a.dist - b.dist)
+    if (gps.value) {
+      const incoming = hazards.value.filter((hazard) => !seenHazards.has(hazard.id))
+      if (incoming.length) {
+        hazardNotice.value = incoming.map((hazard) => `${hazard.label} a ${hazard.dist} m`).join(' · ')
+      } else if (!hazards.value.length) hazardNotice.value = ''
+      seenHazards.clear()
+      hazards.value.forEach((hazard) => seenHazards.add(hazard.id))
+      notifyHazards()
+    }
+  } catch {
+    if (request === hazardRequest) hazardNotice.value = 'No se pudieron actualizar los incidentes cercanos.'
+  } finally {
+    if (request === hazardRequest) hazardPending = false
+  }
 }
 
 function showRoute(feature) {
@@ -185,8 +203,9 @@ function showRoute(feature) {
   originPin?.remove()
   destinationPin?.remove()
   originPin = dot(map, points[0], '#34d399')
-  destinationPin = dot(map, points.at(-1), '#a78bfa')
-  startPt = { lat: points[0].lat, lng: points[0].lng }
+  destination = points.at(-1)
+  arrivalRadius = Math.min(ARRIVAL_RADIUS_M, points[0].distanceTo(destination) / 2)
+  destinationPin = dot(map, destination, '#a78bfa')
   map.fitBounds(navigationLine.getBounds(), { padding: [30, 30] })
 }
 
@@ -229,11 +248,17 @@ async function checkDeviation(fix) {
 
 function onPos(p) {
   if (disposed || trip.value?.status !== 'active') return
+  const firstFix = !gps.value
   gps.value = true
   here = { lat: p.coords.latitude, lng: p.coords.longitude }
   if (pin) pin.setLatLng([here.lat, here.lng]); else pin = dot(map, [here.lat, here.lng], '#60a5fa', 8)
+  if (firstFix) loadHazards()
+  if (destination && p.coords.accuracy <= 25
+      && L.latLng(here).distanceTo(destination) + p.coords.accuracy <= arrivalRadius) {
+    if (!busy.value) setStatus('finished', true)
+    return
+  }
   checkDeviation(p)
-  if (Date.now() - last > 15000) loadHazards()   // como máximo cada 15 s
 }
 
 // Sin GPS se usa el inicio de la ruta como referencia
@@ -243,36 +268,55 @@ function noGps() {
   offRouteFixes = 0
   pin?.remove()
   pin = null
-  here = startPt
-  loadHazards()
+  here = null
+  ++hazardRequest
+  hazardPending = false
+  hazards.value = []
+  hazardNotice.value = ''
+  seenHazards.clear()
+  group?.remove()
+  group = null
 }
 
 function startGps() {
-  if (watchId != null) return
-  if (navigator.geolocation) watchId = navigator.geolocation.watchPosition(onPos, noGps, { enableHighAccuracy: true })
+  if (hazardTimer != null) return
+  hazardTimer = setInterval(loadHazards, HAZARD_REFRESH_MS)
+  if (navigator.geolocation) {
+    watchId = navigator.geolocation.watchPosition(onPos, noGps, { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 })
+  }
   else noGps()
 }
 
 function stopGps() {
+  clearInterval(hazardTimer)
+  hazardTimer = null
+  here = null
+  pin?.remove()
+  pin = null
   if (watchId != null) navigator.geolocation.clearWatch(watchId)
   watchId = null
 }
 
-async function setStatus(s) {
+async function setStatus(s, arrived = false) {
   busy.value = true; err.value = ''
   try {
-    sync((await api.patch(`/trips/${trip.value.id}/`, { status: s })).data)
+    const changes = s === 'finished' ? { status: s, arrived_at_destination: arrived } : { status: s }
+    sync((await api.patch(`/trips/${trip.value.id}/`, changes)).data)
     if (s === 'active') {
-      last = 0
+      gps.value = null
       startGps()
     } else {
       stopGps()
       offRouteFixes = 0
       navigationNotice.value = ''
       ++hazardRequest
+      hazardPending = false
+      hazardNotice.value = ''
+      seenHazards.clear()
       hazards.value = []
       group?.remove()
       group = null
+      if (s === 'finished') await router.replace({ path: '/', query: { recorrido: arrived ? 'llegada' : 'finalizado' } })
     }
   } catch (e) {
     err.value = errMsg(e)

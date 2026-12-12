@@ -17,6 +17,12 @@
         </button>
         <p class="muted">El índice usa los incidentes activos registrados por la comunidad. Rutas de <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">OSRM/FOSSGIS</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">Corregir el mapa</a>.</p>
         <label class="row"><input v-model="bikewaysVisible" style="width:auto" type="checkbox" @change="loadBikeways" /> Mostrar ciclorrutas oficiales</label>
+        <label class="row"><input v-model="heatVisible" style="width:auto" type="checkbox" @change="loadHeat" /> Mostrar calor de incidentes recientes</label>
+        <p v-if="heatNotice" class="muted" role="status">{{ heatNotice }}</p>
+        <button v-if="routes.length" class="btn ghost" type="button" :disabled="favoriteBusy" @click="toggleFavorite">
+          {{ routes[cur].p.is_favorite ? 'Quitar de favoritas' : 'Guardar ruta como favorita' }}
+        </button>
+        <p v-if="favoriteError" class="err" role="alert">{{ favoriteError }}</p>
         <p v-if="layerNotice" class="muted" role="status">{{ layerNotice }}</p>
         <p v-if="startErr" class="err">{{ startErr }}</p>
         <button class="btn" :disabled="!routes.length || busy" @click="start">{{ busy ? 'Iniciando…' : 'Iniciar recorrido' }}</button>
@@ -36,8 +42,10 @@ import { api, errMsg, KINDS, kmText, minText, tone, loadRouteChoices } from '../
 const route = useRoute(), router = useRouter()
 const el = ref(null), routes = ref([]), cur = ref(0)
 const err = ref(''), startErr = ref(''), busy = ref(false)
-let map, lines = [], disposed = false, bikewayLayer, bikewayRequest = 0
+let map, lines = [], disposed = false, bikewayLayer, bikewayRequest = 0, heatLayer, heatRequest = 0
 const bikewaysVisible = ref(false), layerNotice = ref('')
+const heatVisible = ref(false), heatNotice = ref('')
+const favoriteBusy = ref(false), favoriteError = ref('')
 const COLORS = { safest: '#34d399', fastest: '#fbbf24', bikeways: '#a78bfa' }
 
 const toLatLng = (coords) => coords.map(([lng, lat]) => [lat, lng])
@@ -78,6 +86,42 @@ async function loadBikeways() {
   }
 }
 
+async function loadHeat() {
+  const request = ++heatRequest
+  heatLayer?.remove()
+  heatLayer = null
+  heatNotice.value = ''
+  if (!heatVisible.value) return
+  try {
+    const { data } = await api.get('/zones/unsafe/', { params: { heat: 1, bbox: map.getBounds().toBBoxString() } })
+    if (disposed || request !== heatRequest) return
+    heatLayer = L.geoJSON(data, {
+      style: (feature) => ({
+        color: '#f87171', weight: 1, fillOpacity: Math.min(0.75, 0.15 + feature.properties.reports / 12)
+      }),
+      onEachFeature: (feature, layer) => layer.bindPopup(`${feature.properties.reports} incidentes recientes`)
+    }).addTo(map)
+    heatLayer.bringToBack()
+    if (!data.features.length) heatNotice.value = 'No hay incidentes recientes en esta zona.'
+  } catch (error) {
+    if (!disposed && request === heatRequest) heatNotice.value = errMsg(error)
+  }
+}
+
+async function toggleFavorite() {
+  const selected = routes.value[cur.value]
+  favoriteBusy.value = true
+  favoriteError.value = ''
+  try {
+    const { data } = await api.patch(`/routes/${selected.id}/`, { is_favorite: !selected.p.is_favorite })
+    selected.p.is_favorite = data.is_favorite
+  } catch (error) {
+    favoriteError.value = errMsg(error)
+  } finally {
+    favoriteBusy.value = false
+  }
+}
+
 async function start() {
   busy.value = true; startErr.value = ''
   try {
@@ -92,7 +136,10 @@ async function start() {
 
 onMounted(async () => {
   map = createMap(el.value)
-  map.on('moveend', () => { if (bikewaysVisible.value) loadBikeways() })
+  map.on('moveend', () => {
+    if (bikewaysVisible.value) loadBikeways()
+    if (heatVisible.value) loadHeat()
+  })
   const ids = String(route.query.ids || '')
   if (!ids) { err.value = 'No hay rutas para mostrar.'; return }
   try {

@@ -15,7 +15,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .models import Bikeway, IncidentReport, ReportFlag, Route, RouteSearch, Trip, User
-from .providers import AddressSearchAdapter, ValhallaBicycleAdapter, _valhalla_shape, inside_bogota, parse_bogota_address
+from .providers import AddressSearchAdapter, NoMatchingCyclingRoute, ValhallaBicycleAdapter, _valhalla_shape, inside_bogota, parse_bogota_address
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -251,6 +251,56 @@ class BiciSeguraFlows(TestCase):
         report.refresh_from_db()
         self.assertIsNone(report.author_id)
 
+    @patch('core.providers.BicycleRoutingAdapter.candidates')
+    def test_favorites_are_private_and_saved_safety_reflects_report_changes(self, candidates):
+        coords = [(-74.09, 4.61), (-74.08, 4.61), (-74.07, 4.61)]
+        candidates.return_value = [{'coords': coords, 'distance_m': 2200, 'duration_s': 600}]
+        self.client.force_authenticate(self.owner)
+        response = self.client.post('/api/routes/search/', {
+            'origin': {'lng': -74.09, 'lat': 4.61}, 'destination': {'lng': -74.07, 'lat': 4.61},
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        route = Route.objects.filter(created_by=self.owner).first()
+        path = f'/api/routes/{route.pk}/'
+        self.assertEqual(self.client.patch(path, {'is_favorite': True}, format='json').status_code, 200)
+        self.assertEqual(self.client.get('/api/routes/favorites/').data[0]['id'], route.pk)
+        self.assertEqual(self.client.get(path).data['properties']['safety_index'], 100)
+        report = self.report()
+        severe_score = self.client.get(path).data['properties']['safety_index']
+        self.assertLess(severe_score, 100)
+        updated = self.client.patch(f'/api/reports/{report.pk}/', {
+            'type': 'Feature', 'properties': {'severity': 'low'},
+        }, format='json')
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertGreater(self.client.get(path).data['properties']['safety_index'], severe_score)
+        self.assertEqual(self.client.delete(f'/api/reports/{report.pk}/').status_code, 204)
+        self.assertEqual(self.client.get(path).data['properties']['safety_index'], 100)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get('/api/routes/favorites/').data, [])
+        self.assertEqual(self.client.patch(path, {'is_favorite': False}, format='json').status_code, 404)
+
+    def test_routing_statistics_count_recorded_arrivals_and_only_accidents_in_hotspots(self):
+        self.report()
+        accident = self.report()
+        accident.type = IncidentReport.Type.ACCIDENT
+        accident.save(update_fields=['type'])
+        points = [(-74.09, 4.61), (-74.07, 4.61)]
+        route = Route.objects.create(created_by=self.owner, kind='fastest', distance_m=2200, duration_s=600,
+                                     safety_index=100, origin=Point(*points[0], srid=4326),
+                                     destination=Point(*points[1], srid=4326), path=LineString(points, srid=4326))
+        self.client.force_authenticate(self.owner)
+        started = self.client.post('/api/trips/', {'route': route.pk}, format='json')
+        self.assertEqual(started.status_code, 201, started.data)
+        Trip.objects.filter(pk=started.data['id']).update(resumed_at=timezone.now() - timedelta(minutes=11))
+        finished = self.client.patch(f"/api/trips/{started.data['id']}/",
+                                     {'status': 'finished', 'arrived_at_destination': True}, format='json')
+        self.assertEqual(finished.status_code, 200, finished.data)
+        self.client.force_authenticate(self.admin)
+        stats = self.client.get('/api/management/stats/').data
+        self.assertEqual(stats['routing_effectiveness']['arrival_pct'], 100)
+        self.assertGreaterEqual(stats['routing_effectiveness']['mean_time_error_s'], 60)
+        self.assertEqual(stats['hotspots'][0]['total'], 1)
+
     def test_polygon_import_keeps_previous_data_when_input_is_invalid(self):
         with TemporaryDirectory() as tmp:
             source = Path(tmp) / 'idugeo.json'
@@ -314,12 +364,29 @@ class AddressLookupTests(SimpleTestCase):
         shape = '??o}@n}@'
         coords = list(_valhalla_shape(shape))
         self.assertEqual(coords, [(0, 0), (-0.001, 0.001)])
-        request.return_value = BytesIO(json.dumps({'trip': {
+        route_reply = {'trip': {
             'legs': [{'shape': shape}],
             'summary': {'length': 0.15, 'time': 32},
-        }}).encode())
-        routes = ValhallaBicycleAdapter(True, True).candidates((-74.1, 4.6), (-74.0, 4.6))
-        options = json.loads(request.call_args.args[0].data)['costing_options']['bicycle']
+        }}
+        request.side_effect = [
+            BytesIO(json.dumps(route_reply).encode()),
+            BytesIO(json.dumps({'edges': [{'speed_limit': 30, 'road_class': 'residential',
+                                           'unpaved': False}]}).encode()),
+        ]
+        routes = ValhallaBicycleAdapter(True, True, fitness='beginner').candidates((-74.1, 4.6), (-74.0, 4.6))
+        route_request, trace_request = [call.args[0] for call in request.call_args_list]
+        options = json.loads(route_request.data)['costing_options']['bicycle']
         self.assertEqual(options['use_roads'], 0)
         self.assertEqual(options['avoid_bad_surfaces'], 1)
+        self.assertEqual(options['use_hills'], 0)
+        self.assertTrue(trace_request.full_url.endswith('/trace_attributes'))
         self.assertEqual(routes[0]['coords'], tuple(coords))
+
+        for edge in ({'speed_limit': 60, 'unpaved': False}, {'speed_limit': 30, 'unpaved': True}):
+            cache.clear()
+            request.side_effect = [
+                BytesIO(json.dumps(route_reply).encode()),
+                BytesIO(json.dumps({'edges': [edge]}).encode()),
+            ]
+            with self.assertRaises(NoMatchingCyclingRoute):
+                ValhallaBicycleAdapter(True, True).candidates((-74.1, 4.6), (-74.0, 4.6))

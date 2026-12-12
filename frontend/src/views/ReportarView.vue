@@ -22,7 +22,7 @@
         <button class="btn ghost" @click="locate">Usar mi ubicación</button>
         <label>Descripción</label>
         <textarea v-model="form.description" rows="3" maxlength="1000" placeholder="Cuenta qué ocurrió"></textarea>
-        <p v-if="err" class="err">{{ err }}</p>
+        <p v-if="err" class="err" role="alert">{{ err }}</p>
         <button class="btn" :disabled="!pos || busy || !form.description.trim()" @click="send(false)">Enviar reporte</button>
         <div v-if="duplicate" class="card">
           <p>{{ duplicate.properties.description }}</p>
@@ -73,7 +73,11 @@ async function send(allowDuplicate) {
   } catch (e) {
     if (e.response?.status === 401) return router.push('/login') // sesión vencida
     duplicate.value = e.response?.data?.duplicate || null
-    err.value = errMsg(e)
+    const seconds = e.response?.status === 429 ? e.response.data?.retry_after_s : 0
+    const available = new Date(Date.now() + seconds * 1000)
+    err.value = seconds
+      ? `${errMsg(e)} Podrás volver a reportar a las ${available.toLocaleTimeString('es-CO')}.`
+      : errMsg(e)
   } finally {
     busy.value = false
   }

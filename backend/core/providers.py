@@ -6,12 +6,14 @@ from hashlib import sha256
 from pathlib import Path
 from threading import local
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 import json
 
 from django.conf import settings
 from django.core.cache import cache
+
+from .rules import FAST_ROAD_KMH
 
 BOGOTA_BOUNDS = (-74.45, 3.73, -73.98, 4.84)
 _boundary_cache = local()
@@ -23,6 +25,10 @@ class MapServiceUnavailable(Exception):
 
 
 class NoCyclingRoute(Exception):
+    pass
+
+
+class NoMatchingCyclingRoute(NoCyclingRoute):
     pass
 
 
@@ -248,12 +254,59 @@ def _valhalla_shape(encoded):
 
 
 class ValhallaBicycleAdapter:
-    def __init__(self, avoid_fast_roads, avoid_unpaved):
+    def __init__(self, avoid_fast_roads, avoid_unpaved, bicycle_type='', fitness=''):
+        self.avoid_fast_roads = avoid_fast_roads
+        self.avoid_unpaved = avoid_unpaved
         self.options = {}
+        types = {'ruta': 'Road', 'carretera': 'Road', 'montaña': 'Mountain', 'montana': 'Mountain',
+                 'mtb': 'Mountain', 'híbrida': 'Hybrid', 'hibrida': 'Hybrid', 'gravel': 'Cross'}
+        normalized = bicycle_type.casefold()
+        kind = next((value for label, value in types.items() if label in normalized), None)
+        if kind:
+            self.options['bicycle_type'] = kind
+        if fitness in ('beginner', 'intermediate', 'advanced'):
+            self.options['use_hills'] = {'beginner': 0, 'intermediate': 0.25, 'advanced': 0.6}[fitness]
         if avoid_fast_roads:
             self.options['use_roads'] = 0
         if avoid_unpaved:
             self.options.update(bicycle_type='Road', avoid_bad_surfaces=1)
+
+    def matches_preferences(self, candidate, url):
+        if not (self.avoid_fast_roads or self.avoid_unpaved):
+            return True
+        attributes = {'edge.use', 'edge.road_class', 'edge.speed_limit', 'edge.speed',
+                      'edge.unpaved', 'edge.surface'}
+        endpoint = urlsplit(url)
+        trace_url = endpoint._replace(path=endpoint.path.rstrip('/').rsplit('/', 1)[0] + '/trace_attributes').geturl()
+        for leg in candidate['legs']:
+            payload = {
+                'encoded_polyline': leg['shape'], 'shape_match': 'edge_walk', 'costing': 'bicycle',
+                'costing_options': {'bicycle': self.options}, 'units': 'kilometers',
+                'filters': {'action': 'include', 'attributes': sorted(attributes)},
+            }
+            request = Request(trace_url, data=json.dumps(payload).encode(), headers={
+                'Content-Type': 'application/json', 'User-Agent': 'BiciSegura/1.0',
+            })
+            with urlopen(request, timeout=6) as response:
+                edges = json.load(response)['edges']
+            if not edges or any(not self.accepts_edge(edge) for edge in edges):
+                return False
+        return True
+
+    def accepts_edge(self, edge):
+        if self.avoid_unpaved:
+            surface = edge.get('surface')
+            if edge.get('unpaved') is True:
+                return False
+            paved_surfaces = ('paved_smooth', 'paved', 'paved_rough')
+            if surface not in paved_surfaces and (surface is not None or edge.get('unpaved') is not False):
+                return False
+        if self.avoid_fast_roads and edge.get('use') != 'cycleway':
+            speed = edge.get('speed_limit') or edge.get('speed')
+            if (edge.get('road_class') in ('motorway', 'trunk')
+                    or not isinstance(speed, (int, float)) or not 0 < speed <= FAST_ROAD_KMH):
+                return False
+        return True
 
     def candidates(self, origin, destination):
         url = settings.VALHALLA_ROUTE_URL
@@ -263,7 +316,7 @@ class ValhallaBicycleAdapter:
             'alternates': 2, 'units': 'kilometers', 'shape_format': 'polyline6',
         }
         body = json.dumps(payload, separators=(',', ':')).encode()
-        key = 'valhalla-routes:' + sha256(url.encode() + body).hexdigest()
+        key = f'valhalla-routes:{self.avoid_fast_roads}:{self.avoid_unpaved}:' + sha256(url.encode() + body).hexdigest()
         cached = cache.get(key)
         if cached is not None:
             return cached
@@ -286,6 +339,8 @@ class ValhallaBicycleAdapter:
                 if (len(set(coords)) >= 2 and coords not in seen
                         and all(math.isfinite(v) and v > 0 for v in (distance, duration))):
                     seen.add(coords)
+                    if not self.matches_preferences(trip, url):
+                        continue
                     candidates.append({'coords': coords, 'distance_m': round(distance), 'duration_s': round(duration)})
         except HTTPError as exc:
             try:
@@ -299,6 +354,8 @@ class ValhallaBicycleAdapter:
             logger.warning('Valhalla routing returned an error: %s', type(exc).__name__)
             raise MapServiceUnavailable from exc
         if not candidates:
+            if self.avoid_fast_roads or self.avoid_unpaved:
+                raise NoMatchingCyclingRoute
             raise NoCyclingRoute
         cache.set(key, candidates, 600)
         return candidates

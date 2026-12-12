@@ -1,8 +1,10 @@
 import math
+from datetime import timedelta
 from collections import Counter
 
 from django.db import transaction
-from django.db.models import Count, F, Q
+from django.db.models import Avg, Count, F, Q
+from django.db.models.functions import Abs
 from django.utils import timezone
 from rest_framework import generics, serializers, viewsets
 from rest_framework.decorators import action
@@ -94,16 +96,33 @@ class AdminStatsView(APIView):
 
     def get(self, request):
         incidents = IncidentReport.objects.exclude(state=IncidentReport.State.MODERATED)
+        accidents = incidents.filter(type=IncidentReport.Type.ACCIDENT)
+        trips = Trip.objects.all()
+        tracked = trips.filter(arrived_at_destination__isnull=False)
+        arrived = tracked.filter(arrived_at_destination=True)
+        tracked_count = tracked.count()
+        arrived_count = arrived.count()
+        error_s = arrived.filter(planned_duration_s__isnull=False).aggregate(
+            value=Avg(Abs(F('accumulated_s') - F('planned_duration_s')))
+        )['value']
         cells = Counter(
             (math.floor(point.y / CELL_DEG), math.floor(point.x / CELL_DEG))
-            for point in incidents.values_list('location', flat=True)
+            for point in accidents.values_list('location', flat=True)
         )
         return Response({
             'users': User.objects.count(),
             'active_users': User.objects.filter(status=User.Status.ACTIVE).count(),
+            'recent_active_users': User.objects.filter(
+                status=User.Status.ACTIVE, last_login_at__gte=timezone.now() - timedelta(days=30),
+            ).count(),
             'reports': IncidentReport.objects.count(),
             'pending_reports': ReportFlag.objects.filter(reviewed_at__isnull=True).values('report').distinct().count(),
-            'finished_trips': Trip.objects.filter(status=Trip.Status.FINISHED).count(),
+            'finished_trips': trips.filter(status=Trip.Status.FINISHED).count(),
+            'routing_effectiveness': {
+                'tracked_trips': tracked_count, 'arrivals': arrived_count,
+                'arrival_pct': round(100 * arrived_count / tracked_count, 1) if tracked_count else None,
+                'mean_time_error_s': round(error_s) if error_s is not None else None,
+            },
             'bikeways': Bikeway.objects.count(),
             'reports_by_type': list(incidents.values('type').annotate(total=Count('pk')).order_by('-total', 'type')),
             'route_choices': list(Trip.objects.values(kind=F('route__kind')).annotate(total=Count('pk')).order_by('-total')),
