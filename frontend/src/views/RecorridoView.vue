@@ -63,7 +63,17 @@
           <div class="muted">Severidad {{ SEVERITY[h.severity]?.toLowerCase() }}</div>
         </div>
       </div>
-      <div ref="el" class="map"></div>
+      <div class="trip-map">
+        <div ref="el" class="map"></div>
+        <button v-if="trip?.status === 'active' && !following" class="recenter"
+                type="button" :disabled="!gps" @click="recenter">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>
+            <path d="M12 0v4m0 16v4M0 12h4m16 0h4"/>
+          </svg>
+          {{ gps ? 'Volver a centrar' : 'Buscando GPS…' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -113,6 +123,32 @@ async function saveName() {
 }
 
 let map, watchId, pin, here = null, destination, arrivalRadius
+const following = ref(true)
+let initialZoom = true
+
+function followPosition() {
+  if (!following.value || !here || !el.value?.isConnected || trip.value?.status !== 'active') return
+  map.setView(here, initialZoom ? 17 : map.getZoom(), { animate: false })
+  initialZoom = false
+}
+
+function recenter() {
+  if (!here) return
+  following.value = true
+  initialZoom = true
+  followPosition()
+}
+
+function notifyArrival() {
+  try { navigator.vibrate?.([250, 120, 400]) } catch { /* El aviso visual sigue disponible. */ }
+  // El aviso sobrevive al cambio de vista y tampoco interrumpe un reporte en edición.
+  const notice = document.createElement('div')
+  notice.className = 'trip-arrival'
+  notice.setAttribute('role', 'status')
+  document.body.appendChild(notice)
+  notice.textContent = '✓ ¡Llegaste a tu destino!'
+  setTimeout(() => notice.remove(), 6000)
+}
 let hazardTimer, hazardPending = false
 const hazardNotice = ref('')
 const seenHazards = new Set()
@@ -233,6 +269,7 @@ async function loadHazards() {
 }
 
 function showRoute(feature) {
+  const firstRoute = !navigationLine
   info.value = feature.properties
   const points = feature.geometry.coordinates.map(([lng, lat]) => L.latLng(lat, lng))
   routePoints = points.map((point) => L.CRS.EPSG3857.project(point))
@@ -244,7 +281,8 @@ function showRoute(feature) {
   destination = points.at(-1)
   arrivalRadius = Math.min(ARRIVAL_RADIUS_M, points[0].distanceTo(destination) / 2)
   destinationPin = dot(map, destination, '#a78bfa')
-  map.fitBounds(navigationLine.getBounds(), { padding: [30, 30], animate: false })
+  if (firstRoute) map.fitBounds(navigationLine.getBounds(), { padding: [30, 30], animate: false })
+  pin?.bringToFront()
 }
 
 async function checkDeviation(fix) {
@@ -290,6 +328,7 @@ function onPos(p) {
   gps.value = true
   here = { lat: p.coords.latitude, lng: p.coords.longitude }
   if (pin) pin.setLatLng([here.lat, here.lng]); else pin = dot(map, [here.lat, here.lng], '#60a5fa', 8)
+  followPosition()
   if (firstFix) loadHazards()
   if (destination && p.coords.accuracy <= 25
       && L.latLng(here).distanceTo(destination) + p.coords.accuracy <= arrivalRadius) {
@@ -311,6 +350,8 @@ function noGps() {
 
 function startGps() {
   if (hazardTimer != null) return
+  following.value = true
+  initialZoom = true
   hazardTimer = setInterval(loadHazards, HAZARD_REFRESH_MS)
   if (navigator.geolocation) {
     watchId = navigator.geolocation.watchPosition(onPos, noGps, { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 })
@@ -344,7 +385,8 @@ async function setStatus(s, arrived = false) {
       offRouteFixes = 0
       navigationNotice.value = ''
       resetHazards()
-      // Una llegada automática no debe cerrar un reporte en edición.
+        if (arrived && data.status === 'finished') notifyArrival()
+        // Una llegada automática no debe cerrar un reporte en edición.
       if (s === 'finished' && route.path === `/recorrido/${data.id}`) {
         await router.replace({ path: '/', query: { recorrido: arrived ? 'llegada' : 'finalizado' } })
       }
@@ -356,7 +398,10 @@ async function setStatus(s, arrived = false) {
   }
 }
 
-onActivated(() => map?.invalidateSize())
+onActivated(() => {
+  map?.invalidateSize()
+  followPosition()
+})
 onMounted(async () => {
   const tripId = route.params.id
   try {
@@ -376,6 +421,13 @@ onMounted(async () => {
     await nextTick()
     if (disposed) return
     map = createMap(el.value, { fitRoute: true })
+    map.on('dragstart', () => { following.value = false })
+    map.on('keydown', e => {
+      if (e.originalEvent.key?.startsWith('Arrow')) following.value = false
+    })
+    map.on('zoomend', () => {
+      if (following.value && here && map.getCenter().distanceTo(here) > 2) requestAnimationFrame(followPosition)
+    })
     showRoute(snapshot.feature)
     tick = setInterval(() => { now.value = Date.now() }, 1000)
   } catch (e) {
@@ -390,6 +442,17 @@ onBeforeUnmount(() => { disposed = true; clearInterval(tick); stopGps(); audio?.
 </script>
 
 <style scoped>
+.trip-map{position:relative;min-width:0;isolation:isolate}
+.trip-map .map{margin:0}
+.recenter,:global(.trip-arrival){display:flex;align-items:center;justify-content:center;gap:.5rem;background:var(--card);color:var(--txt);font:inherit;font-weight:600;box-shadow:0 3px 14px #0006}
+.recenter{position:absolute;right:12px;bottom:28px;z-index:999;border:1px solid #60a5fa;border-radius:24px;min-height:46px;padding:.6rem 1rem;cursor:pointer}
+.recenter svg{color:#60a5fa}
+:global(.trip-arrival){position:fixed;top:calc(1rem + env(safe-area-inset-top, 0px));left:50%;transform:translateX(-50%);z-index:2000;width:max-content;max-width:92vw;padding:1rem 1.4rem;color:var(--ok);border:1px solid currentColor;border-radius:14px;pointer-events:none;text-align:center}
+@media(max-width:899px){
+  .split{display:flex;flex-direction:column}
+  .trip-map{order:-1;width:100%}
+  .trip-map .map{height:clamp(260px,44dvh,480px)}
+}
 .namebar{justify-content:space-between;flex-wrap:nowrap}
 .namebar .btn.sm{margin-top:0}
 .tname{font-size:1.05rem;overflow-wrap:anywhere}
