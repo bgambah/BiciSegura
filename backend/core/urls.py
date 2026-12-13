@@ -4,7 +4,7 @@ from rest_framework.routers import DefaultRouter
 from .account_views import LoginView, LogoutView, PasswordResetConfirmView, PasswordResetRequestView, SessionRefreshView
 from .moderation import AdminStatsView, ManagedUserViewSet, ModerationViewSet
 from .views import (
-    AddressSuggestionsView,
+    AddressSuggestionsView, MeExportView, PrivacyPolicyView,
     RegisterUserView, MeView, IncidentReportViewSet, TripViewSet,
     RouteSearchView, RouteCapabilitiesView, RouteHistoryView, RouteChoicesView, RouteFavoritesView, RouteDetailView, UnsafeZonesView, BikewayListView,
 )
@@ -24,6 +24,8 @@ urlpatterns = [
     path('auth/refresh/', SessionRefreshView.as_view(), name='token_refresh'),
     path('auth/logout/', LogoutView.as_view(), name='logout'),
     path('auth/me/', MeView.as_view(), name='me'),
+    path('auth/me/export/', MeExportView.as_view(), name='me_export'),
+    path('privacy/', PrivacyPolicyView.as_view(), name='privacy'),
     path('auth/password/reset/', PasswordResetRequestView.as_view(), name='password_reset'),
     path('auth/password/reset/confirm/', PasswordResetConfirmView.as_view(), name='password_reset_confirm'),
     path('addresses/suggest/', AddressSuggestionsView.as_view(), name='address_suggestions'),

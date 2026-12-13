@@ -26,6 +26,7 @@ from .serializers import (
 )
 from .route_strategies import ROUTE_STRATEGIES
 from .services import plan_routes, refresh_route_metrics, unsafe_zones
+from .throttles import DataExportThrottle, RegisterThrottle, RouteSearchThrottle
 
 
 
@@ -33,6 +34,87 @@ class RegisterUserView(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = UserRegistrationSerializer
     permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [RegisterThrottle]
+
+
+class PrivacyPolicyView(APIView):
+    """GET /api/privacy/ — datos del aviso de privacidad vigente (público: se lee antes de registrarse)."""
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        return Response({
+            'version': settings.PRIVACY_POLICY_VERSION,
+            'operator': settings.PRIVACY_OPERATOR_NAME,
+            'contact_email': settings.PRIVACY_CONTACT_EMAIL,
+            'history_retention_days': settings.HISTORY_RETENTION_DAYS,
+            'backup_retention_count': settings.BACKUP_RETENTION_COUNT,
+        })
+
+
+class MeExportView(APIView):
+    """GET /api/auth/me/export/ — copia de los datos personales de quien consulta (Ley 1581, derecho de acceso)."""
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [DataExportThrottle]
+
+    def get(self, request):
+        user = request.user
+        searches = user.route_searches.order_by('-created_at')
+        trips = user.trips.select_related('route').order_by('-started_at')
+        reports = user.reports.order_by('-created_at')
+        data = {
+            'exported_at': timezone.now(),
+            'policy_version': settings.PRIVACY_POLICY_VERSION,
+            'profile': {
+                'id': user.pk, 'full_name': user.full_name, 'email': user.email, 'role': user.role,
+                'status': user.status, 'bicycle_type': user.bicycle_type, 'fitness_level': user.fitness_level,
+                'route_preference': user.route_preference, 'created_at': user.created_at,
+                'last_login_at': user.last_login_at,
+                'privacy_consent_at': user.privacy_consent_at,
+                'privacy_policy_version': user.privacy_policy_version,
+            },
+            'route_searches': [
+                {'id': s.pk, 'created_at': s.created_at, 'preference': s.preference,
+                 'origin_label': s.origin_label, 'destination_label': s.destination_label,
+                 'route_options': s.route_options}
+                for s in searches
+            ],
+            'favorite_routes': [
+                {'id': r.pk, 'kind': r.kind, 'distance_m': r.distance_m,
+                 'origin_label': r.search.origin_label if r.search else '',
+                 'destination_label': r.search.destination_label if r.search else ''}
+                for r in user.routes.filter(is_favorite=True).select_related('search').order_by('-created_at')
+            ],
+            'trips': [
+                {'id': t.pk, 'name': t.name, 'status': t.status, 'started_at': t.started_at,
+                 'finished_at': t.finished_at, 'elapsed_s': t.elapsed_s(),
+                 'planned_duration_s': t.planned_duration_s, 'arrived_at_destination': t.arrived_at_destination,
+                 'route': {'kind': t.route.kind, 'distance_m': t.route.distance_m,
+                           'duration_s': t.route.duration_s, 'safety_index': t.route.safety_index,
+                           'origin': {'lat': t.route.origin.y, 'lng': t.route.origin.x},
+                           'destination': {'lat': t.route.destination.y, 'lng': t.route.destination.x}}}
+                for t in trips
+            ],
+            'reports': [
+                {'id': r.pk, 'type': r.type, 'severity': r.severity, 'description': r.description,
+                 'address': r.address, 'state': r.state, 'created_at': r.created_at,
+                 'location': {'lat': r.location.y, 'lng': r.location.x}}
+                for r in reports
+            ],
+            'votes': [
+                {'report_id': v.report_id, 'kind': v.kind, 'updated_at': v.updated_at}
+                for v in user.votes.order_by('-updated_at')
+            ],
+            'flags': [
+                {'report_id': f.report_id, 'reason': f.reason, 'created_at': f.created_at}
+                for f in ReportFlag.objects.filter(reporter=user).order_by('-created_at')
+            ],
+        }
+        response = Response(data)
+        response['Content-Disposition'] = 'attachment; filename="bicisegura-mis-datos.json"'
+        response['Cache-Control'] = 'no-store'
+        return response
 
 
 class MeView(generics.RetrieveUpdateAPIView):
@@ -248,6 +330,7 @@ def routing_adapter(options, user):
 
 class RouteSearchView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [RouteSearchThrottle]
 
     def post(self, request):
         try:
@@ -294,7 +377,7 @@ def build_route(user, kind, origin, destination, candidate, search=None):
         origin=Point(*origin, srid=4326), destination=Point(*destination, srid=4326),
         path=LineString(candidate['coords'], srid=4326), distance_m=candidate['distance_m'],
         duration_s=candidate['duration_s'], safety_index=candidate['safety_index'],
-        bikeway_pct=candidate['bikeway_pct'],
+        bikeway_pct=candidate['bikeway_pct'], ascent_m=candidate.get('ascent_m'),
     )
 
 
@@ -345,6 +428,7 @@ def visible_routes(user):
 
 class RouteChoicesView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [RouteSearchThrottle]     # recalcula la seguridad de cada ruta: es costoso
 
     def get(self, request):
         parts = request.query_params.get('ids', '').split(',')
@@ -449,7 +533,7 @@ class TripViewSet(viewsets.ModelViewSet):
         serializer.save(**extra)
 
 
-    @action(detail=True, methods=['post'])
+    @action(detail=True, methods=['post'], throttle_classes=[RouteSearchThrottle])
     def reroute(self, request, pk=None):
         trip = self.get_object()
         if trip.status != Trip.Status.ACTIVE:

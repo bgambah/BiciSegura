@@ -55,6 +55,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     )
 
     privacy_consent_at = models.DateTimeField(default=timezone.now)
+    # Versión del aviso de privacidad que la persona aceptó al registrarse (RNF-09).
+    privacy_policy_version = models.CharField(max_length=20, blank=True)
     failed_login_attempts = models.SmallIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
     
@@ -185,6 +187,7 @@ class Route(models.Model):
     is_favorite = models.BooleanField(default=False, db_default=False)
     safety_index = models.SmallIntegerField()   # 0 (peligrosa) a 100 (segura)
     bikeway_pct = models.SmallIntegerField(null=True, default=None)
+    ascent_m = models.SmallIntegerField(null=True, default=None)  # ascenso acumulado; null sin servicio de cotas
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='routes')
     created_at = models.DateTimeField(auto_now_add=True)
 

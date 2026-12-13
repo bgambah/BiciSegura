@@ -14,6 +14,8 @@ from datetime import timedelta
 from pathlib import Path
 import os
 
+from .security import INSECURE_DB_PASSWORD, INSECURE_SECRET_KEY, check_deployment
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -25,19 +27,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Si no existen, se usan los valores de desarrollo local de abajo.
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-&g+p@h=5^c-g9dnl3m94e4vli#2yp=)o1%3b9n5e^o#-$ftf_o',
-)
+# Compose pasa las variables vacías como cadena vacía, por eso se usa `or` y no un valor por defecto.
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or INSECURE_SECRET_KEY
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DJANGO_DEBUG', 'True') == 'True'
-
-if not DEBUG:
-    from django.core.exceptions import ImproperlyConfigured
-
-    if not os.environ.get('DJANGO_SECRET_KEY') or not (os.getenv('DB_PASSWORD') or os.getenv('DATABASE_URL')):
-        raise ImproperlyConfigured('Configura DJANGO_SECRET_KEY y DATABASE_URL o DB_PASSWORD.')
 
 # En producción: DJANGO_ALLOWED_HOSTS="midominio.com,www.midominio.com"
 ALLOWED_HOSTS = [
@@ -46,8 +40,6 @@ ALLOWED_HOSTS = [
 render_host = os.getenv('RENDER_EXTERNAL_HOSTNAME')
 if render_host and not DEBUG:
     ALLOWED_HOSTS.append(render_host)
-    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-    CSRF_TRUSTED_ORIGINS = ['https://' + render_host]
 
 
 # Application definition
@@ -72,6 +64,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',  # debe ir lo más arriba posible
+    'core.middleware.ClientIPMiddleware',     # IP real detrás de un proxy o CDN (CLIENT_IP_HEADER)
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -104,12 +97,14 @@ WSGI_APPLICATION = 'bicisegura_api.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+DB_PASSWORD = os.environ.get('DB_PASSWORD') or INSECURE_DB_PASSWORD
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.contrib.gis.db.backends.postgis',
         'NAME': os.environ.get('DB_NAME', 'bicisegura_db'),
         'USER': os.environ.get('DB_USER', 'postgres'),
-        'PASSWORD': os.environ.get('DB_PASSWORD', 'bici_admin'),
+        'PASSWORD': DB_PASSWORD,
         'HOST': os.environ.get('DB_HOST', '127.0.0.1' if os.name == 'nt' else 'localhost'),
         'PORT': os.environ.get('DB_PORT', '5433'),
     }
@@ -127,6 +122,10 @@ if os.getenv('DATABASE_URL'):
         'CONN_MAX_AGE': 60, 'CONN_HEALTH_CHECKS': True,
     }
     del db
+
+# Los valores de desarrollo solo son válidos en localhost; en cualquier otro caso se exige configuración propia
+# (la contraseña de la base puede venir de DATABASE_URL, p. ej. Neon).
+check_deployment(SECRET_KEY, DATABASES['default']['PASSWORD'], ALLOWED_HOSTS, DEBUG)
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
@@ -164,10 +163,31 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-if not DEBUG and (BASE_DIR / 'dist').is_dir():
-    MIDDLEWARE.insert(2, 'whitenoise.middleware.WhiteNoiseMiddleware')
-    WHITENOISE_ROOT = BASE_DIR / 'dist'
-    WHITENOISE_INDEX_FILE = True
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
+if not DEBUG:
+    # Estáticos del panel de Django (con DEBUG los sirve runserver).
+    MIDDLEWARE.insert(MIDDLEWARE.index('django.middleware.security.SecurityMiddleware') + 1,
+                      'whitenoise.middleware.WhiteNoiseMiddleware')
+    if (BASE_DIR / 'dist').is_dir():      # despliegue de un solo contenedor (Render): sirve también Vue
+        from core.security_headers import whitenoise_headers
+
+        WHITENOISE_ROOT = BASE_DIR / 'dist'
+        WHITENOISE_INDEX_FILE = True
+        WHITENOISE_ADD_HEADERS_FUNCTION = whitenoise_headers
+        WHITENOISE_IMMUTABLE_FILE_TEST = lambda path, url: url.startswith('/assets/')  # Vite pone huella en el nombre
+        WHITENOISE_MIMETYPES = {'.webmanifest': 'application/manifest+json'}
+        MIDDLEWARE.append('core.security_headers.FrontendSecurityHeadersMiddleware')
+
+# Caché de límites de tasa, rutas y direcciones. Por defecto en memoria (un solo proceso, como en Render gratuito).
+# Con VARIOS trabajadores usa CACHE_BACKEND=db (se comparte entre procesos; requiere `manage.py createcachetable`):
+# una caché por proceso permitiría saltarse los límites repartiendo las peticiones.
+if os.environ.get('CACHE_BACKEND', 'locmem') == 'db':
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.db.DatabaseCache', 'LOCATION': 'django_cache'}}
+else:
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 
 
 # Email
@@ -192,7 +212,14 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ),
+    # Número de proxies de confianza delante de la API (nginx = 1). Con 0 se usa la IP de la conexión, que
+    # CLIENT_IP_HEADER puede reemplazar. Sin esto, todas las personas compartirían el límite de la IP del proxy.
+    'NUM_PROXIES': int(os.environ.get('NUM_PROXIES') or 0),
 }
+
+# Cabecera META con la IP real cuando el proxy la entrega ya verificada (p. ej. HTTP_CF_CONNECTING_IP en
+# Render, que no limpia X-Forwarded-For). Vacío = no se usa. Ver docs/despliegue.md.
+CLIENT_IP_HEADER = os.environ.get('CLIENT_IP_HEADER', '')
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
@@ -210,6 +237,17 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    # El proxy TLS termina HTTPS y avisa con X-Forwarded-Proto; la comprobación de salud va por HTTP.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$']
+    SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_HSTS_SECONDS') or 31536000)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.environ.get('DJANGO_HSTS_SUBDOMAINS', 'False') == 'True'
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    CSRF_TRUSTED_ORIGINS = [
+        o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
+    ]
+    if render_host:
+        CSRF_TRUSTED_ORIGINS.append('https://' + render_host)
 
 
 
@@ -231,28 +269,53 @@ if os.name == 'nt':
     GDAL_LIBRARY_PATH = rf'{base_osgeo}\bin\gdal313.dll'
     GEOS_LIBRARY_PATH = rf'{base_osgeo}\bin\geos_c.dll'
 
-BICYCLE_ROUTING_URL = os.environ.get(
-    'BICYCLE_ROUTING_URL', 'https://routing.openstreetmap.de/routed-bike/route/v1/driving',
+BICYCLE_ROUTING_URL = os.environ.get('BICYCLE_ROUTING_URL') or (
+    'https://routing.openstreetmap.de/routed-bike/route/v1/driving'
 )
+# En desarrollo, sin la variable, se usa el Valhalla público de demostración; define VALHALLA_ROUTE_URL= (vacío)
+# para desactivarlo. En producción queda desactivado salvo que lo configures.
 VALHALLA_ROUTE_URL = os.environ.get('VALHALLA_ROUTE_URL', 'https://valhalla1.openstreetmap.de/route' if DEBUG else '')
 EMAIL_TIMEOUT = 8
-ADDRESS_SEARCH_URL = os.environ.get('ADDRESS_SEARCH_URL', 'https://photon.komoot.io/api/')
-DISTRICT_ADDRESS_URL = os.environ.get(
-    'DISTRICT_ADDRESS_URL',
+ADDRESS_SEARCH_URL = os.environ.get('ADDRESS_SEARCH_URL') or 'https://photon.komoot.io/api/'
+DISTRICT_ADDRESS_URL = os.environ.get('DISTRICT_ADDRESS_URL') or (
     'https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/'
-    'Mapa_Referencia/Mapa_Referencia/MapServer/34/query',
+    'Mapa_Referencia/Mapa_Referencia/MapServer/34/query'
 )
-FRONTEND_URL = os.environ.get('FRONTEND_URL', 'https://' + render_host if render_host else 'http://localhost:5173').rstrip('/')
+# Servicio de cotas (RF-13). Formato de Open-Meteo: ?latitude=a,b&longitude=x,y -> {"elevation": [...]}.
+# Déjalo vacío para desactivar el ajuste por pendiente.
+ELEVATION_API_URL = os.environ.get('ELEVATION_API_URL', 'https://api.open-meteo.com/v1/elevation')
+FRONTEND_URL = (os.environ.get('FRONTEND_URL') or ('https://' + render_host if render_host else 'http://localhost:5173')).rstrip('/')
 if os.environ.get('EMAIL_HOST'):
     EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND') or EMAIL_BACKEND
-EMAIL_HOST = os.environ.get('EMAIL_HOST', 'localhost')
-EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '25'))
+EMAIL_HOST = os.environ.get('EMAIL_HOST') or 'localhost'
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT') or 25)
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'False') == 'True'
+EMAIL_USE_SSL = os.environ.get('EMAIL_USE_SSL', 'False') == 'True'
 PASSWORD_RESET_TIMEOUT = 60 * 60
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'bicisegura@localhost')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or 'bicisegura@localhost'
+
+# Privacidad (RNF-09, Ley 1581 de 2012). Cambia la versión cada vez que cambie la política.
+PRIVACY_POLICY_VERSION = '2026-12'
+PRIVACY_OPERATOR_NAME = os.environ.get('PRIVACY_OPERATOR_NAME') or 'Equipo BiciSegura (proyecto académico)'
+PRIVACY_CONTACT_EMAIL = os.environ.get('PRIVACY_CONTACT_EMAIL') or DEFAULT_FROM_EMAIL
+# Días que se conserva el historial de búsquedas y recorridos (salvo las rutas favoritas) antes de borrarlo.
+HISTORY_RETENTION_DAYS = int(os.environ.get('HISTORY_RETENTION_DAYS') or 365)
+# Copias de seguridad que se conservan (la política las declara; ver backend/maintenance.sh).
+BACKUP_RETENTION_COUNT = 7
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'loggers': {
+        # Eventos de seguridad: inicios de sesión fallidos y bloqueos.
+        'bicisegura.security': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+    },
+}
+
 if os.getenv('BREVO_API_KEY'):
     EMAIL_BACKEND = 'core.mail_backend.BrevoBackend'
 elif not DEBUG and EMAIL_BACKEND == 'django.core.mail.backends.console.EmailBackend':

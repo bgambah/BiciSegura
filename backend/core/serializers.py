@@ -1,4 +1,5 @@
 from django.contrib.auth.password_validation import validate_password
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import serializers
@@ -27,7 +28,11 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
+        # Constancia del consentimiento: cuándo y bajo qué versión del aviso se aceptó.
+        return User.objects.create_user(
+            **validated_data, privacy_consent_at=timezone.now(),
+            privacy_policy_version=settings.PRIVACY_POLICY_VERSION,
+        )
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -41,8 +46,9 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'full_name', 'email', 'role', 'created_at', 'reports_count',
                   'trips_count', 'points', 'reputation', 'current_password', 'is_superuser',
-                  'bicycle_type', 'fitness_level', 'route_preference']
-        read_only_fields = ['role', 'created_at', 'is_superuser']
+                  'bicycle_type', 'fitness_level', 'route_preference',
+                  'privacy_consent_at', 'privacy_policy_version']
+        read_only_fields = ['role', 'created_at', 'is_superuser', 'privacy_consent_at', 'privacy_policy_version']
 
     def validate(self, attrs):
         password = attrs.pop('current_password', '')
@@ -134,7 +140,8 @@ class RouteSerializer(GeoFeatureModelSerializer):
     class Meta:
         model = Route
         geo_field = 'path'
-        fields = ['id', 'kind', 'distance_m', 'duration_s', 'safety_index', 'bikeway_pct', 'origin', 'destination', 'is_favorite']
+        fields = ['id', 'kind', 'distance_m', 'duration_s', 'safety_index', 'bikeway_pct', 'ascent_m',
+                  'origin', 'destination', 'is_favorite']
 
 
 class TripSerializer(serializers.ModelSerializer):

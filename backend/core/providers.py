@@ -242,6 +242,48 @@ class AddressSearchAdapter:
         cache.set(key, suggestions, 300)
         return suggestions
 
+class ElevationAdapter:
+    """Cotas (m s. n. m.) de un servicio con el formato de Open-Meteo; ver ELEVATION_API_URL."""
+    DOWN_KEY = 'elevation-down'
+
+    @property
+    def enabled(self):
+        return bool(settings.ELEVATION_API_URL)
+
+    def profile(self, points):
+        """Cotas de hasta 100 puntos (lng, lat). Falla rápido si el servicio acaba de fallar."""
+        if cache.get(self.DOWN_KEY):
+            raise MapServiceUnavailable
+        key = 'elevation:' + sha256(repr([(round(x, 5), round(y, 5)) for x, y in points]).encode()).hexdigest()
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            data = fetch_json(settings.ELEVATION_API_URL, {
+                'latitude': ','.join(f'{lat:.5f}' for _, lat in points),
+                'longitude': ','.join(f'{lng:.5f}' for lng, _ in points),
+            }, timeout=3)
+            values = [float(v) for v in data['elevation']]
+            if len(values) != len(points) or not all(math.isfinite(v) for v in values):
+                raise ValueError('Respuesta de cotas incompleta')
+        except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            logger.warning('Elevation service returned an error: %s', type(exc).__name__)
+            cache.set(self.DOWN_KEY, True, 60)  # no reintentar en cada búsqueda durante un minuto
+            raise MapServiceUnavailable from exc
+        cache.set(key, values, 86400)  # el relieve no cambia
+        return values
+
+    def climb(self, coords, speed_kmh=None):
+        """(ascenso m, segundos extra por pendiente) de un trazado, o MapServiceUnavailable."""
+        from .rules import REFERENCE_SPEED_KMH
+        from .slope import climb_effect, sample_route
+
+        points, spacing = sample_route(coords)
+        if not points:
+            return 0, 0
+        return climb_effect(self.profile(points), spacing, speed_kmh or REFERENCE_SPEED_KMH)
+
+
 def _valhalla_shape(encoded):
     
     values = iter(encoded)

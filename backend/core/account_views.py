@@ -27,6 +27,9 @@ from rest_framework.views import APIView
 from .models import RevokedSession, User
 
 
+security_log = logging.getLogger('bicisegura.security')
+
+
 class PasswordResetThrottle(AnonRateThrottle):
     scope = 'password_reset'
     rate = '10/hour'
@@ -120,10 +123,13 @@ class LoginView(APIView):
         user = User.objects.select_for_update().filter(email=email).first()
         now = timezone.now()
         denied = {'detail': 'El correo o la contraseña no son válidos.'}
+        ip = LoginThrottle().get_ident(request)
         if user is None:
             make_password(password)
+            security_log.warning('login_failed unknown_account ip=%s', ip)
             return Response(denied, status=401)
         if user.locked_until and user.locked_until > now:
+            security_log.warning('login_blocked user=%s ip=%s', user.pk, ip)
             return Response({'detail': 'Demasiados intentos. Inténtalo en unos minutos.'}, status=429,
                             headers={'Retry-After': str(max(1, int((user.locked_until - now).total_seconds())))})
         if not user.is_active or not user.check_password(password):
@@ -131,6 +137,8 @@ class LoginView(APIView):
                 user.failed_login_attempts = (0 if user.locked_until else user.failed_login_attempts) + 1
                 user.locked_until = now + LOGIN_LOCK if user.failed_login_attempts >= LOGIN_ATTEMPTS else None
                 user.save(update_fields=['failed_login_attempts', 'locked_until'])
+                security_log.warning('login_failed user=%s attempts=%s locked=%s ip=%s', user.pk,
+                                     user.failed_login_attempts, bool(user.locked_until), ip)
             return Response(denied, status=401)
         user.failed_login_attempts = 0
         user.locked_until = None

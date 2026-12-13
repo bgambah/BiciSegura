@@ -4,7 +4,7 @@ import math
 from django.contrib.gis.gdal import CoordTransform, SpatialReference
 from django.contrib.gis.geos import GeometryCollection, LineString, Point, Polygon
 
-from .providers import BicycleRoutingAdapter
+from .providers import BicycleRoutingAdapter, ElevationAdapter, MapServiceUnavailable
 from .route_strategies import ROUTE_STRATEGIES
 from .report_lifecycle import active_reports, decay
 from .rules import (
@@ -162,20 +162,35 @@ def cycling_speed(user=None):
     return REFERENCE_SPEED_KMH + fitness_adjustment.get(user.fitness_level, 0) + adjustment
 
 
+def _climbs(candidates, speed):
+    """(ascenso, segundos extra) por alternativa; None si no hay servicio de cotas (se omite el ajuste)."""
+    adapter = ElevationAdapter()
+    if not adapter.enabled:
+        return [None] * len(candidates)
+    try:
+        return [adapter.climb(candidate['coords'], speed) for candidate in candidates]
+    except MapServiceUnavailable:
+        return [None] * len(candidates)
+
+
 def plan_routes(origin, dest, provider=None, user=None):
     from .models import Route
 
     candidates = (provider or BicycleRoutingAdapter()).candidates(origin, dest)
     scores = _score_paths(candidates)
     speed = cycling_speed(user)
+    climbs = _climbs(candidates, speed)
     scored = []
-    for candidate, (safety, coverage) in zip(candidates, scores):
+    for candidate, (safety, coverage), climb in zip(candidates, scores, climbs):
         route = {
             **candidate,
             'safety_index': safety,
             'bikeway_pct': coverage,
+            # Tiempo: lo mayor entre el motor ajustado al perfil y la velocidad del ciclista, más el costo
+            # de las subidas con pendiente > 5 % (RF-13).
             'duration_s': max(round(candidate['duration_s'] * REFERENCE_SPEED_KMH / speed),
-                              round(candidate['distance_m'] / (speed / 3.6))),
+                              round(candidate['distance_m'] / (speed / 3.6))) + (climb[1] if climb else 0),
+            'ascent_m': climb[0] if climb else None,
         }
         scored.append(route)
     winners = [(kind, min(scored, key=rank)) for kind, rank in ROUTE_STRATEGIES.items()]

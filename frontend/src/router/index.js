@@ -5,6 +5,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', component: () => import('../views/LoginView.vue'), meta: { bare: true } },
+    { path: '/privacidad', component: () => import('../views/PrivacidadView.vue'), meta: { bare: true } },
     { path: '/recuperar', component: () => import('../views/PasswordResetView.vue'), meta: { bare: true } },
     { path: '/restablecer', component: () => import('../views/PasswordResetView.vue'), meta: { bare: true } },
     { path: '/administracion', component: () => import('../views/AdminView.vue') },
