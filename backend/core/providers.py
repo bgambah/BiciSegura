@@ -221,7 +221,7 @@ class AddressSearchAdapter:
             data = fetch_json(settings.ADDRESS_SEARCH_URL, {
                 'q': query, 'bbox': ','.join(map(str, BOGOTA_BOUNDS)),
                 'lat': 4.65, 'lon': -74.09, 'limit': 6,
-            }, timeout=2)
+            }, timeout=2.8)
             suggestions = []
             seen = set()
             for feature in data['features']:
@@ -237,7 +237,10 @@ class AddressSearchAdapter:
                     seen.add(marker)
                     suggestions.append({'label': label, 'lat': lat, 'lng': lng, 'source': 'photon'})
         except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            logger.warning('Address search service returned an error: %s', type(exc).__name__)
+            reason = getattr(exc, 'reason', exc)
+            logger.warning('Photon unavailable: %s reason=%s errno=%s http=%s tls=%s',
+                           type(exc).__name__, type(reason).__name__, getattr(reason, 'errno', None),
+                           getattr(exc, 'code', None), getattr(reason, 'verify_code', None))
             raise MapServiceUnavailable from exc
         cache.set(key, suggestions, 300)
         return suggestions
