@@ -167,10 +167,14 @@ def _climbs(candidates, speed):
     adapter = ElevationAdapter()
     if not adapter.enabled:
         return [None] * len(candidates)
-    try:
-        return [adapter.climb(candidate['coords'], speed) for candidate in candidates]
-    except MapServiceUnavailable:
-        return [None] * len(candidates)
+    results = []
+    for candidate in candidates:
+        try:
+            results.append(adapter.climb(candidate['coords'], speed))
+        except MapServiceUnavailable:
+            # Una alternativa sin cotas no debe descartar los resultados de las demás.
+            results.append(None)
+    return results
 
 
 def plan_routes(origin, dest, provider=None, user=None):

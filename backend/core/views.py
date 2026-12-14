@@ -49,8 +49,7 @@ class PrivacyPolicyView(APIView):
             'operator': settings.PRIVACY_OPERATOR_NAME,
             'contact_email': settings.PRIVACY_CONTACT_EMAIL,
             'history_retention_days': settings.HISTORY_RETENTION_DAYS,
-            'backup_retention_count': settings.BACKUP_RETENTION_COUNT,
-        })
+                    })
 
 
 class MeExportView(APIView):
@@ -82,8 +81,9 @@ class MeExportView(APIView):
             ],
             'favorite_routes': [
                 {'id': r.pk, 'kind': r.kind, 'distance_m': r.distance_m,
-                 'origin_label': r.search.origin_label if r.search else '',
-                 'destination_label': r.search.destination_label if r.search else ''}
+                 'origin_label': r.origin_label or (r.search.origin_label if r.search else ''),
+                 'destination_label': r.destination_label or (r.search.destination_label if r.search else ''),
+                 'route_options': r.route_options or (r.search.route_options if r.search_id else {})}
                 for r in user.routes.filter(is_favorite=True).select_related('search').order_by('-created_at')
             ],
             'trips': [
@@ -371,9 +371,14 @@ class RouteSearchView(APIView):
         return Response(RouteSerializer(routes, many=True).data)
 
 
-def build_route(user, kind, origin, destination, candidate, search=None):
+def build_route(user, kind, origin, destination, candidate, search=None, *,
+                origin_label='', destination_label='', route_options=None):
+    # La ruta conserva sus metadatos aunque la búsqueda asociada se elimine por retención.
     return Route(
         kind=kind, created_by=user, search=search,
+        origin_label=origin_label or (search.origin_label if search else ''),
+        destination_label=destination_label or (search.destination_label if search else ''),
+        route_options=(route_options if route_options is not None else (search.route_options if search else {})),
         origin=Point(*origin, srid=4326), destination=Point(*destination, srid=4326),
         path=LineString(candidate['coords'], srid=4326), distance_m=candidate['distance_m'],
         duration_s=candidate['duration_s'], safety_index=candidate['safety_index'],
@@ -469,12 +474,12 @@ class RouteFavoritesView(APIView):
 
     def get(self, request):
         favorites = Route.objects.filter(created_by=request.user, is_favorite=True).select_related('search').only(
-            'id', 'kind', 'distance_m', 'search__origin_label', 'search__destination_label',
+            'id', 'kind', 'distance_m', 'origin_label', 'destination_label', 'search__origin_label', 'search__destination_label',
         )
         return Response([
             {'id': route.pk, 'kind': route.kind, 'distance_m': route.distance_m,
-             'origin_label': route.search.origin_label if route.search else '',
-             'destination_label': route.search.destination_label if route.search else ''}
+             'origin_label': route.origin_label or (route.search.origin_label if route.search else ''),
+             'destination_label': route.destination_label or (route.search.destination_label if route.search else '')}
             for route in favorites.order_by('-created_at', '-pk')
         ])
 
@@ -510,7 +515,7 @@ class TripViewSet(viewsets.ModelViewSet):
         if route.created_by_id not in (None, self.request.user.pk):
             raise PermissionDenied('Esta ruta pertenece a otra cuenta.')
         serializer.save(user=self.request.user, resumed_at=timezone.now(), planned_duration_s=route.duration_s,
-                        route_options=route.search.route_options if route.search_id else {})
+                        route_options=route.route_options or (route.search.route_options if route.search_id else {}))
 
     def perform_update(self, serializer):
         trip = serializer.instance
@@ -565,7 +570,9 @@ class TripViewSet(viewsets.ModelViewSet):
             current = generics.get_object_or_404(Trip.objects.select_for_update(), user=request.user, pk=pk)
             if current.status != Trip.Status.ACTIVE or current.route_id != source.pk:
                 return Response({'detail': 'El recorrido cambió mientras se calculaba la ruta.'}, status=409)
-            replacement = build_route(request.user, Route.Kind.SAFEST, origin, destination, candidate)
+            replacement = build_route(request.user, Route.Kind.SAFEST, origin, destination, candidate,
+                                      origin_label=source.origin_label, destination_label=source.destination_label,
+                                      route_options=trip.route_options)
             replacement.save()
             current.route = replacement
             current.save(update_fields=['route'])

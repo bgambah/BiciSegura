@@ -40,8 +40,8 @@
 
       <h2>Cuánto tiempo guardamos los datos</h2>
       <p>Mientras tu cuenta esté activa. Al eliminarla borramos tu cuenta, búsquedas y recorridos; los incidentes que compartiste quedan sin autor.
-        Las copias de seguridad diarias se rotan: se conservan las últimas {{ policy.backup_retention_count }}, así que los datos borrados
-        desaparecen de ellas en ese plazo.</p>
+        La aplicación no garantiza actualmente la generación y conservación de copias de seguridad diarias en el entorno de producción.
+        Por ello, no podemos afirmar un plazo de eliminación de los datos a partir de copias de seguridad.</p>
 
       <h2>Cómo protegemos tus datos</h2>
       <p>Comunicación cifrada (HTTPS), contraseñas con hash, sesiones con vencimiento, límites ante intentos repetidos y acceso restringido por rol.</p>

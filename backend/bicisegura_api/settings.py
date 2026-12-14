@@ -298,13 +298,11 @@ PASSWORD_RESET_TIMEOUT = 60 * 60
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or 'bicisegura@localhost'
 
 # Privacidad (RNF-09, Ley 1581 de 2012). Cambia la versión cada vez que cambie la política.
-PRIVACY_POLICY_VERSION = '2026-12'
+PRIVACY_POLICY_VERSION = '2026-12-13'
 PRIVACY_OPERATOR_NAME = os.environ.get('PRIVACY_OPERATOR_NAME') or 'Equipo BiciSegura (proyecto académico)'
 PRIVACY_CONTACT_EMAIL = os.environ.get('PRIVACY_CONTACT_EMAIL') or DEFAULT_FROM_EMAIL
 # Días que se conserva el historial de búsquedas y recorridos (salvo las rutas favoritas) antes de borrarlo.
 HISTORY_RETENTION_DAYS = int(os.environ.get('HISTORY_RETENTION_DAYS') or 365)
-# Copias de seguridad que se conservan (la política las declara; ver backend/maintenance.sh).
-BACKUP_RETENTION_COUNT = 7
 
 LOGGING = {
     'version': 1,

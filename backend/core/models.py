@@ -179,6 +179,10 @@ class Route(models.Model):
 
     kind = models.CharField(max_length=8, choices=Kind.choices)
     search = models.ForeignKey(RouteSearch, on_delete=models.SET_NULL, null=True, blank=True, related_name="routes")
+    # Copia autónoma de los datos de búsqueda: las favoritas sobreviven a la depuración del historial.
+    origin_label = models.CharField(max_length=180, blank=True)
+    destination_label = models.CharField(max_length=180, blank=True)
+    route_options = models.JSONField(default=dict, blank=True)
     origin = models.PointField(srid=4326)
     destination = models.PointField(srid=4326)
     path = models.LineStringField(srid=4326)

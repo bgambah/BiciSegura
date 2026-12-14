@@ -16,6 +16,8 @@ from rest_framework.test import APIClient
 from bicisegura_api.security import INSECURE_DB_PASSWORD, INSECURE_SECRET_KEY, check_deployment
 from .models import Bikeway, IncidentReport, ReportFlag, ReportVote, Route, RouteSearch, Trip, User
 from .slope import climb_effect, sample_route
+from .providers import MapServiceUnavailable
+from .services import _climbs
 
 FAST_HASH = override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'],
                               ELEVATION_API_URL='')
@@ -91,6 +93,15 @@ class SlopeAdjustmentTests(TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(fetch.call_count, 1)          # el segundo intento salta el servicio caído
 
+    @patch('core.services.ElevationAdapter')
+    def test_one_failed_alternative_does_not_discard_other_elevation_results(self, adapter_class):
+        adapter = adapter_class.return_value
+        adapter.enabled = True
+        adapter.climb.side_effect = [MapServiceUnavailable(), (120, 45)]
+        candidates = [{'coords': self.line}, {'coords': self.line}]
+        self.assertEqual(_climbs(candidates, 15), [None, (120, 45)])
+        self.assertEqual(adapter.climb.call_count, 2)
+
     @patch('core.providers.BicycleRoutingAdapter.candidates')
     @patch('core.providers.fetch_json')
     def test_empty_elevation_url_disables_the_adjustment(self, fetch, candidates):
@@ -99,6 +110,14 @@ class SlopeAdjustmentTests(TestCase):
             result = self.search()
         self.assertEqual(result.status_code, 200)
         fetch.assert_not_called()
+
+
+class SecurityHeaderConfigurationTests(SimpleTestCase):
+    def test_csp_allows_the_exact_openstreetmap_tile_host(self):
+        from .security_headers import CSP
+        self.assertIn('https://tile.openstreetmap.org', CSP)
+        self.assertIn('https://*.tile.openstreetmap.org', CSP)
+
 
 
 @FAST_HASH
@@ -394,8 +413,9 @@ class PrivacyTests(TestCase):
     def test_policy_is_public_and_names_operator_contact_and_retention(self):
         data = self.client.get('/api/privacy/').data
         self.assertEqual(data['version'], settings.PRIVACY_POLICY_VERSION)
-        for key in ('operator', 'contact_email', 'history_retention_days', 'backup_retention_count'):
+        for key in ('operator', 'contact_email', 'history_retention_days'):
             self.assertTrue(data[key], key)
+        self.assertNotIn('backup_retention_count', data)
 
     def test_public_reports_never_reveal_the_author(self):
         report = IncidentReport.objects.create(author=self.ana, type='theft', severity='high', description='Robo',
@@ -626,6 +646,36 @@ class MergedFeaturesPrivacyTests(TestCase):
         call_command('maintain_reports', stdout=StringIO())
         self.assertFalse(Route.objects.filter(pk=plain.pk).exists())
         self.assertTrue(Route.objects.filter(pk=favorite.pk).exists())
+
+    def test_favorite_keeps_labels_and_route_options_after_search_purge(self):
+        old = timezone.now() - timedelta(days=settings.HISTORY_RETENTION_DAYS + 30)
+        search = RouteSearch.objects.create(
+            user=self.user, preference='safest', origin_label='Casa', destination_label='Universidad',
+            route_options={'avoid_fast_roads': True, 'avoid_unpaved': False},
+        )
+        favorite = self.route(old, favorite=True)
+        Route.objects.filter(pk=favorite.pk).update(
+            search=search, origin_label='Casa', destination_label='Universidad',
+            route_options={'avoid_fast_roads': True, 'avoid_unpaved': False},
+        )
+        call_command('maintain_reports', stdout=StringIO())
+        favorite.refresh_from_db()
+        self.assertIsNone(favorite.search_id)
+        self.assertEqual(favorite.origin_label, 'Casa')
+        self.assertEqual(favorite.destination_label, 'Universidad')
+        self.assertEqual(favorite.route_options, {'avoid_fast_roads': True, 'avoid_unpaved': False})
+
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.get('/api/routes/favorites/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]['origin_label'], 'Casa')
+        self.assertEqual(response.data[0]['destination_label'], 'Universidad')
+
+        started = client.post('/api/trips/', {'route': favorite.pk}, format='json')
+        self.assertEqual(started.status_code, 201, started.data)
+        trip = Trip.objects.get(pk=started.data['id'])
+        self.assertEqual(trip.route_options, {'avoid_fast_roads': True, 'avoid_unpaved': False})
 
     def test_export_includes_favorites_and_arrival_data(self):
         search = RouteSearch.objects.create(user=self.user, preference='safest',
