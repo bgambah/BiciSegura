@@ -46,6 +46,48 @@ function showResults(results) {
   status.value = results.length ? '' : 'Sin coincidencias. Puedes marcar el punto en el mapa.'
 }
 
+// Solo ante un fallo del proveedor en Django. No reenviar JWT, cookies ni la URL de la página.
+async function photonBackup(q, signal) {
+  const params = new URLSearchParams({ q, bbox: '-74.45,3.73,-73.98,4.84', lat: '4.65', lon: '-74.09', limit: '6' })
+  const response = await fetch('https://photon.komoot.io/api/?' + params, {
+    signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store'
+  })
+  if (!response.ok) throw new Error('Photon')
+  const { features } = await response.json()
+  const results = []
+  for (const feature of features) {
+    const [lng, lat] = feature.geometry?.coordinates || []
+    const p = feature.properties || {}
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 3.73 || lat > 4.84 || lng < -74.45 || lng > -73.98) continue
+    if (p.countrycode !== 'CO' || !/bogot[áa]/i.test([p.city, p.state, p.county].join(' '))) continue
+    const street = [p.street, p.housenumber].filter(Boolean).join(' ')
+    if (!street && !p.name) continue
+    const label = [...new Set([p.name, street, p.district, p.city || 'Bogotá'].filter(Boolean))].join(', ')
+    results.push({ label, lat, lng, source: 'photon', approximate: /\d/.test(q) })
+  }
+  return results
+}
+
+async function suggestions(q, request) {
+  const signal = request.signal
+  try {
+    const { data } = await api.get('/addresses/suggest/', { params: { q }, signal, timeout: 5500 })
+    return data
+  } catch (error) {
+    if (signal.aborted || error.response?.status !== 503 || !error.response.data?.detail?.startsWith('Las sugerencias')) throw error
+    const backup = new AbortController()
+    const cancel = () => backup.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    const timeout = setTimeout(cancel, 3500)
+    try { return await photonBackup(q, backup.signal) }
+    catch { throw error }
+    finally {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+}
+
 function queue(text) {
   close()
   const q = (text || '').trim().replace(/\s+/gu, ' ')
@@ -64,7 +106,7 @@ function queue(text) {
     const request = new AbortController()
     pending = request
     try {
-      const { data } = await api.get('/addresses/suggest/', { params: { q }, signal: request.signal, timeout: 5500 })
+      const data = await suggestions(q, request)
       if (request.signal.aborted) return
       cachedAddresses(q, data)
       // No cambiar la opción seleccionada con el teclado mientras llega la respuesta.
