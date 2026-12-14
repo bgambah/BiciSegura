@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacidad · BiciSegura</title>
+<style>
+:root{--bg:#14111c;--line:#2d2840;--acc:#8b5cf6;--txt:#f3f0ff;--mut:#9a93b3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:1rem/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+main{max-width:42rem;margin:0 auto;padding:1.25rem 1rem 4rem}
+a{color:#c4b5fd}
+header{border-bottom:6px dashed var(--acc);padding-bottom:1rem}
+h1{font-size:2rem;line-height:1.1;margin:1rem 0 .4rem}
+h2{font-size:1.1rem;margin:2.2rem 0 .4rem;padding-top:.8rem;border-top:1px solid var(--line)}
+p,li{text-align:justify;hyphens:auto}
+p{margin:.5rem 0}
+ul{padding-left:1.1rem}
+li{margin:.3rem 0}
+.meta{color:var(--mut);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+<a href="/login">← Volver a BiciSegura</a>
+<h1>Política de tratamiento de datos personales</h1>
+<p class="meta">Ley 1581 de 2012 y Decreto 1377 de 2013. Vigente desde: 14 de diciembre de 2026</p>
+</header>
+
+<h2>Quién responde por tus datos</h2>
+<p>Responsable: Equipo de BiciSegura, proyecto académico. Domicilio: Bogotá D.C. Correo: <a href="mailto:bicisegura@gmail.com">bicisegura@gmail.com</a>. El equipo atiende por ese correo las solicitudes sobre datos personales.</p>
+
+<h2>Qué datos tratamos</h2>
+<ul>
+<li>Cuenta: nombre, correo, contraseña (guardada solo como hash), fecha de aceptación de este aviso, último inicio de sesión e intentos fallidos.</li>
+<li>Perfil, si decides llenarlo: tipo de bicicleta, condición física y preferencia de ruta.</li>
+<li>Movilidad: orígenes, destinos, rutas buscadas y recorridos con sus tiempos. Si la ruta se recalcula, se guarda tu posición en ese momento.</li>
+<li>Comunidad: reportes (ubicación y descripción), votos y denuncias.</li>
+</ul>
+<p>Durante un recorrido tu navegador usa el GPS y envía tu posición al servidor para consultar incidentes cercanos y detectar desvíos. No pedimos datos sensibles. Evita escribir nombres, teléfonos u otros datos personales en las descripciones de los reportes.</p>
+
+<h2>Para qué los usamos</h2>
+<p>Para crear y proteger tu cuenta, calcular rutas, mostrarte tu historial, alertarte sobre incidentes, moderar reportes, recuperar tu contraseña y producir estadísticas de uso para la administración de la aplicación.</p>
+
+<h2>Quién puede verlos</h2>
+<p>Tu historial de rutas solo se muestra a tu cuenta. Los demás ciclistas ven los reportes sin tu nombre. Las cuentas administradoras sí pueden ver el nombre y el correo de las cuentas y el autor de cada reporte, para moderar.</p>
+
+<h2>Servicios externos</h2>
+<p>Para funcionar usamos proveedores que pueden estar fuera de Colombia y que reciben parte de la información:</p>
+<ul>
+<li>Render (alojamiento) y Neon (base de datos).</li>
+<li>Brevo, para enviar el correo de recuperación cuando está configurado.</li>
+<li>OpenStreetMap: tu navegador descarga el mapa y el servicio ve tu dirección IP.</li>
+<li>OSRM de FOSSGIS y Valhalla: reciben coordenadas para calcular rutas.</li>
+<li>Catastro Bogotá y Photon: reciben el texto de las direcciones que buscas. Si nuestro servidor no logra consultar Photon, tu navegador lo consulta directamente.</li>
+</ul>
+
+<h2>Menores de edad</h2>
+<p>BiciSegura está dirigida a mayores de 18 años. El tratamiento de datos de niñas, niños y adolescentes está restringido por la ley y requiere autorización de su representante legal.</p>
+
+<h2>Tus derechos</h2>
+<p>Puedes conocer, actualizar y rectificar tus datos; pedir prueba de tu autorización; saber cómo se usan; revocar la autorización o pedir que se supriman cuando proceda; y acceder a ellos sin costo. Después de reclamar ante el responsable, puedes presentar una queja ante la Superintendencia de Industria y Comercio.</p>
+
+<h2>Cómo ejercerlos</h2>
+<p>En <strong>Perfil</strong> puedes corregir tus datos y eliminar tu cuenta. Para otras solicitudes escribe al correo del responsable indicando tu nombre, el correo de la cuenta y lo que pides. Las consultas se responden en máximo 10 días hábiles (prorrogables 5) y los reclamos en máximo 15 días hábiles (prorrogables 8).</p>
+
+<h2>Cuánto tiempo se conservan</h2>
+<p>Mientras tu cuenta exista. Al eliminarla se borran tu cuenta, rutas, recorridos, votos y denuncias. Tus reportes permanecen en el mapa sin autor. Los proveedores pueden conservar copias o registros temporales según sus propias condiciones. Los cambios importantes de esta política se avisarán antes de aplicarse.</p>
+
+<h2>Sesión en tu dispositivo</h2>
+<p>Guardamos en el almacenamiento de tu navegador las credenciales temporales de la sesión. Cierra sesión si usas un equipo compartido.</p>
+
+<h2 id="fuentes">Fuentes y licencias del mapa</h2>
+<ul>
+<li>Mapa: © colaboradores de <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (ODbL).</li>
+<li>Ciclorrutas: <a href="https://datosabiertos.bogota.gov.co/dataset/cicloruta-bogota-d-c">Datos Abiertos Bogotá</a>, Secretaría Distrital de Movilidad / IDU, licencia <a href="https://creativecommons.org/licenses/by/4.0/deed.es">CC BY 4.0</a>.</li>
+<li>Direcciones: <a href="https://datosabiertos.bogota.gov.co/dataset/placa-domiciliaria">Catastro Bogotá</a> y <a href="https://github.com/komoot/photon">Photon</a>.</li>
+<li>Cálculo de rutas: <a href="https://routing.openstreetmap.de/about.html">OSRM de FOSSGIS</a> y <a href="https://github.com/valhalla/valhalla">Valhalla</a>.</li>
+</ul>
+</main>
+</body>
+</html>

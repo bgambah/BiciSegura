@@ -12,7 +12,8 @@
       <label>Contraseña</label><input v-model="f.password" type="password" minlength="8" required />
       <details v-if="reg">
         <summary>Aviso de privacidad</summary>
-        <p>BiciSegura guarda tu nombre, correo y búsquedas para gestionar tu cuenta y mostrar tu historial privado. Las consultas de direcciones y rutas se envían a los proveedores cartográficos. Los incidentes se comparten sin mostrar el nombre de quien los reportó. Puedes eliminar tu cuenta desde Perfil.</p>
+        <p style="text-align:justify">BiciSegura trata tu nombre, correo, búsquedas, recorridos y reportes para gestionar tu cuenta, calcular rutas y alertarte sobre incidentes. Las direcciones y coordenadas se envían a proveedores cartográficos. Los demás ciclistas ven tus reportes sin tu nombre; la administración sí puede verlo para moderar. Puedes conocer, corregir y suprimir tus datos, y eliminar tu cuenta desde Perfil.</p>
+        <p><a href="/privacidad.html" target="_blank" rel="noopener" style="color:var(--acc)">Leer la política completa</a></p>
       </details>
       <label v-if="reg" class="row"><input v-model="f.privacy_accepted" style="width:auto" type="checkbox" required /> Acepto el aviso de privacidad</label>
       <p v-if="err" class="err">{{ err }}</p>
