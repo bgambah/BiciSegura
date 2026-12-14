@@ -19,3 +19,12 @@ LOGIN_LOCK = timedelta(minutes=15)
 DEVIATION_M = 50
 REFERENCE_SPEED_KMH = 15
 FAST_ROAD_KMH = 50
+
+# RF-13: ajuste de tiempo por pendiente (anexo del Workshop 1: "reducción de velocidad en tramos > 5 %").
+# La velocidad en subida baja SLOPE_SLOWDOWN_PER_PCT de la velocidad de referencia por cada punto
+# porcentual de pendiente por encima del umbral, sin bajar de MIN_CLIMB_SPEED_KMH. En bajada no se acelera.
+SLOPE_THRESHOLD_PCT = 5
+SLOPE_SLOWDOWN_PER_PCT = 0.08
+MIN_CLIMB_SPEED_KMH = 5
+ELEVATION_SAMPLE_M = 120      # separación objetivo entre puntos de cota
+ELEVATION_MAX_POINTS = 100    # máximo por solicitud al servicio de cotas

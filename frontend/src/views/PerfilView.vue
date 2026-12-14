@@ -97,6 +97,14 @@
           <button class="btn ghost sm" :disabled="busy" @click="removeReport(report)">Borrar</button>
         </div>
       </article>
+      <article class="card" style="margin-top:1rem">
+        <h2 style="margin-top:0">Mis datos</h2>
+        <p class="muted">Aceptaste el aviso de privacidad{{ me?.privacy_policy_version ? ` (versión ${me.privacy_policy_version})` : '' }}
+          el {{ me?.privacy_consent_at ? new Date(me.privacy_consent_at).toLocaleDateString('es-CO') : '' }}.
+          <RouterLink to="/privacidad" target="_blank">Leer el aviso</RouterLink></p>
+        <p v-if="exportError" class="err" role="alert">{{ exportError }}</p>
+        <button type="button" class="btn ghost sm" :disabled="busy" @click="downloadData">Descargar una copia de mis datos</button>
+      </article>
       <button type="button" class="btn ghost" :disabled="busy" @click="logout">Cerrar sesión</button>
       <details v-if="me?.role === 'cyclist' && !me.is_superuser" class="card" style="margin-top:1rem">
         <summary>Eliminar mi cuenta</summary>
@@ -121,7 +129,7 @@ const FITNESS = { beginner: 'Principiante', intermediate: 'Intermedia', advanced
 const ROLE = { cyclist: 'Ciclista', administrator: 'Administrador' }
 const REPORT_STATE = { active: 'Activo', resolved: 'Resuelto', expired: 'Expirado', moderated: 'Retirado' }
 const router = useRouter()
-const favorites = ref([]), searches = ref([]), deletePassword = ref(''), accountError = ref('')
+const favorites = ref([]), searches = ref([]), deletePassword = ref(''), accountError = ref(''), exportError = ref('')
 const me = ref(null), trips = ref([]), reports = ref([]), err = ref(''), message = ref('')
 const loaded = ref(false), busy = ref(false), editing = ref(false), profile = ref({})
 const reportEdit = ref(null), reportDraft = ref({})
@@ -190,6 +198,24 @@ function logout() {
     await api.post('/auth/logout/')
     await router.replace('/login')
   }, '')
+}
+
+// Derecho de acceso (Ley 1581): descarga todo lo que la cuenta tiene guardado en un archivo JSON.
+async function downloadData() {
+  busy.value = true
+  exportError.value = ''
+  try {
+    const { data } = await api.get('/auth/me/export/', { responseType: 'blob' })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(data)
+    link.download = 'bicisegura-mis-datos.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+  } catch (e) {
+    exportError.value = e.response?.status === 429 ? 'Ya descargaste tus datos varias veces. Inténtalo más tarde.' : errMsg(e)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function deleteAccount() {

@@ -14,3 +14,6 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      # Render no limpia X-Forwarded-For; la IP real llega en CF-Connecting-IP (límites de intentos por persona).
+      - key: CLIENT_IP_HEADER
+        value: HTTP_CF_CONNECTING_IP

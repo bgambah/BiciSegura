@@ -15,7 +15,9 @@
             <span><b :class="tone(r.p.safety_index)">{{ r.p.safety_index }}/100</b><span class="muted">seguridad</span></span>
           </div>
           <span class="muted">{{ r.p.bikeway_pct == null ? 'Cobertura de ciclorrutas sin datos' : `${r.p.bikeway_pct}% estimado por ciclorruta` }}</span>
+          <span v-if="r.p.ascent_m != null" class="muted"> · ↑ {{ r.p.ascent_m }} m de subida</span>
         </button>
+        <p v-if="routes.some((r) => r.p.ascent_m != null)" class="muted">El tiempo incluye el efecto de las pendientes mayores al 5 %. Datos de elevación: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> (Copernicus DEM).</p>
         <p class="muted">El índice usa los incidentes activos registrados por la comunidad. Rutas de <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">OSRM/FOSSGIS</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">Corregir el mapa</a>.</p>
         <label class="row"><input v-model="bikewaysVisible" style="width:auto" type="checkbox" @change="loadBikeways" /> Mostrar ciclorrutas oficiales</label>
         <label class="row"><input v-model="heatVisible" style="width:auto" type="checkbox" @change="loadHeat" /> Mostrar calor de incidentes recientes</label>
