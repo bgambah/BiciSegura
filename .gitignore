@@ -13,3 +13,4 @@ backend/staticfiles/
 # Node / Vue
 frontend/node_modules/
 frontend/dist/
+!.env.example

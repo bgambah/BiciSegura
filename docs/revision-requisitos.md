@@ -46,17 +46,17 @@ Alcance basado en los RF, RNF, historias y anexo de [Workshop 1](Workshop_1.pdf)
 | RNF-04 | Parcial | Hash de Django y redirección HTTPS al deshabilitar DEBUG. El certificado y el proxy TLS pertenecen al despliegue. |
 | RNF-05 | Implementado | JWT con vencimiento y autorización de recursos privados y de administración. |
 | RNF-06 | Por auditar | Se usan consultas ORM, validación, permisos y renderizado escapado. Falta una auditoría integral de seguridad. |
-| RNF-07 | Parcial | Proveedores, correo y credenciales pueden configurarse por entorno. Los valores del Compose base son para desarrollo local. La configuración real debe usar secretos del entorno. |
+| RNF-07 | Parcial | Proveedores, correo y credenciales pueden configurarse por entorno; `.env.example` lista las variables. El código y el Compose base aún contienen una clave y una contraseña de desarrollo. La configuración real debe usar secretos del entorno. |
 | RNF-08 | Implementado | Límite de inicio de sesión por IP y bloqueo por cuenta tras 5 fallos durante 15 minutos. Límite transaccional de envíos de reportes. |
-| RNF-09 | Parcial | Aviso y consentimiento en el registro, acceso privado al historial y borrado de cuenta. Queda por revisar la política definitiva del operador y su aplicación fuera del entorno de desarrollo. |
-| RNF-10 | Parcial | Atribuciones del mapa y de las fuentes geográficas visibles. Los límites de los servicios públicos aplican a cada despliegue. |
-| RNF-11 | Por verificar | Vistas en español con estilos adaptables. Falta prueba visual completa a 360 px y en dispositivos reales. |
+| RNF-09 | Parcial | Aviso y consentimiento en el registro, política en `/privacidad.html`, acceso privado al historial y borrado de cuenta. La política identifica al responsable (Equipo de BiciSegura, domicilio en Bogotá D.C., correo bicisegura@gmail.com), fija la vigencia desde el 14 de diciembre de 2026 y dirige el servicio a mayores de 18 años. Faltan la dirección y el teléfono del responsable que pide el artículo 13 del Decreto 1377 de 2013. La edad mínima se declara, pero no se verifica en el registro. |
+| RNF-10 | Parcial | El mapa enlaza las fuentes y licencias, incluida la CC BY 4.0 de ciclorrutas. El proyecto usa Photon y OSRM en lugar de Nominatim y ORS. Los límites de los servicios públicos aplican a cada despliegue. |
+| RNF-11 | Por verificar | Vistas en español. Inicio de sesión, registro, recuperación, rutas, incidentes, reportar, perfil y privacidad sin desbordamiento horizontal a 360 px en Chromium, sin teselas del mapa. Faltan comparación, recorrido, administración y dispositivos reales. |
 | RNF-12 | Parcial | El formulario mantiene los datos que exige RF-22. Si se escribe manualmente la descripción, la interacción supera el total de cuatro. |
 | RNF-13 | Implementado | El número acompaña el color en seguridad y hay conteos en la capa de calor. |
 | RNF-14 | Implementado | Fallos de proveedores muestran mensajes y permiten usar el mapa y trabajar con incidentes. Se puede marcar el punto manualmente. |
 | RNF-15 | Configurable | Escrituras críticas transaccionales y tarea de mantenimiento y copia diaria en el Compose completo. Falta ejecutar y restaurar una copia con PostGIS real. |
 | RNF-16 | Parcial | API separada y cachés de rutas y direcciones. En un despliegue multirréplica se necesita una caché compartida. |
 | RNF-17 | Implementado | Parámetros principales en `backend/core/rules.py`; el cálculo se mantiene separado de los adaptadores. |
-| RNF-18 | Parcial | Rama Juan, pruebas de regresión, contrato OpenAPI y configuración Docker completa. Queda medir el 70 % de cobertura y validar la ejecución de los contenedores. |
+| RNF-18 | Parcial | Rama Juan, pruebas de regresión y de seguridad, contrato OpenAPI y configuración Docker completa. Cobertura medida de `core`: 82 % (PostgreSQL 16, sin migraciones ni pruebas). Falta validar los contenedores y revisar el estilo de código. |
 
 El límite distrital se deriva del [servicio oficial del Mapa de Referencia](https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/Mapa_Referencia/Mapa_Referencia/MapServer/47). Tiene generalización de 0,0005 grados y se usa para cobertura de la aplicación.

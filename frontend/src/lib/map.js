@@ -29,7 +29,7 @@ export function createMap(el, { fitRoute = false } = {}) {
   
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     referrerPolicy: 'strict-origin',
-    maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="/privacidad.html#fuentes" target="_blank" rel="noopener">Fuentes</a>'
   }).addTo(map)
   
   const observer = new ResizeObserver(() => {
