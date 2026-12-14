@@ -1,0 +1,1412 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "BiciSegura API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000/api"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/health/": {
+      "get": {
+        "summary": "Disponibilidad de Django",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "security": []
+      }
+    },
+    "/auth/register/": {
+      "post": {
+        "summary": "Crear cuenta ciclista",
+        "responses": {
+          "201": {
+            "description": "Operación exitosa"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password",
+                  "full_name",
+                  "privacy_accepted"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "full_name": {
+                    "type": "string"
+                  },
+                  "privacy_accepted": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login/": {
+      "post": {
+        "summary": "Iniciar sesión",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          },
+          "401": {
+            "description": "Credenciales inválidas"
+          },
+          "429": {
+            "description": "Límite de intentos"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/refresh/": {
+      "post": {
+        "summary": "Renovar acceso",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "refresh"
+                ],
+                "properties": {
+                  "refresh": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout/": {
+      "post": {
+        "summary": "Revocar la sesión actual",
+        "responses": {
+          "204": {
+            "description": "Operación exitosa"
+          }
+        }
+      }
+    },
+    "/auth/me/": {
+      "get": {
+        "summary": "Ver el perfil privado",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Editar perfil y preferencias",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "full_name": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "bicycle_type": {
+                    "type": "string"
+                  },
+                  "fitness_level": {
+                    "type": "string"
+                  },
+                  "route_preference": {
+                    "type": "string",
+                    "enum": [
+                      "safest",
+                      "fastest",
+                      "bikeways"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Eliminar cuenta ciclista y su historial",
+        "responses": {
+          "204": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "current_password",
+                  "confirm"
+                ],
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password/reset/": {
+      "post": {
+        "summary": "Solicitar recuperación por correo",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password/reset/confirm/": {
+      "post": {
+        "summary": "Cambiar contraseña con enlace vigente",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "uid",
+                  "token",
+                  "password"
+                ],
+                "properties": {
+                  "uid": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/addresses/suggest/": {
+      "get": {
+        "summary": "Buscar direcciones o lugares",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/routes/capabilities/": {
+      "get": {
+        "summary": "Consultar preferencias admitidas",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      }
+    },
+    "/routes/search/": {
+      "post": {
+        "summary": "Calcular y guardar alternativas",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteCollection"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Sin ruta ciclista"
+          },
+          "503": {
+            "description": "Proveedor de rutas fuera de servicio"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/history/": {
+      "get": {
+        "summary": "Consultar las tres búsquedas más recientes",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RouteHistory"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Abrir una ruta propia y recalcular su seguridad",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Guardar o quitar una ruta favorita",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "is_favorite"
+                ],
+                "properties": {
+                  "is_favorite": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "is_favorite": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ruta ajena o inexistente"
+          }
+        }
+      }
+    },
+    "/trips/": {
+      "get": {
+        "summary": "Listar recorridos propios",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "parameters": [
+          {
+            "name": "recent",
+            "in": "query",
+            "description": "Usa 1 para mostrar los tres recorridos más recientes",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Iniciar recorrido",
+        "responses": {
+          "201": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "route"
+                ],
+                "properties": {
+                  "route": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trips/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Abrir un recorrido propio",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Renombrar o cambiar estado",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "paused",
+                      "finished"
+                    ]
+                  },
+                  "arrived_at_destination": {
+                    "type": "boolean",
+                    "description": "Llegada detectada por GPS al cerrar el recorrido."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trips/{id}/reroute/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Recalcular tras un desvío",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          },
+          "204": {
+            "description": "Posición aún sobre la ruta"
+          },
+          "409": {
+            "description": "El recorrido cambió"
+          },
+          "422": {
+            "description": "Sin ruta ciclista"
+          },
+          "503": {
+            "description": "Proveedor fuera de servicio"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "origin",
+                  "route"
+                ],
+                "properties": {
+                  "origin": {
+                    "$ref": "#/components/schemas/Point"
+                  },
+                  "route": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/": {
+      "get": {
+        "summary": "Listar reportes activos",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Publicar reporte",
+        "responses": {
+          "201": {
+            "description": "Operación exitosa"
+          },
+          "409": {
+            "description": "Posible duplicado. Devuelve el reporte existente"
+          },
+          "429": {
+            "description": "Límite por hora"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/mine/": {
+      "get": {
+        "summary": "Consultar reportes propios",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/nearby/": {
+      "get": {
+        "summary": "Consultar incidentes cercanos",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/reports/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Consultar un reporte activo",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      },
+      "put": {
+        "summary": "Reemplazar reporte propio",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentRequest"
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Editar reporte propio",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Borrar reporte propio",
+        "responses": {
+          "204": {
+            "description": "Operación exitosa"
+          }
+        }
+      }
+    },
+    "/reports/{id}/confirm/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Confirmar que sigue ocurriendo",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      }
+    },
+    "/reports/{id}/solve/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Votar como solucionado",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      }
+    },
+    "/reports/{id}/flag/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Denunciar reporte",
+        "responses": {
+          "201": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/zones/unsafe/": {
+      "get": {
+        "summary": "Consultar zonas o concentración reciente",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "threshold",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "heat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/bikeways/": {
+      "get": {
+        "summary": "Consultar ciclorrutas oficiales",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/management/stats/": {
+      "get": {
+        "summary": "Consultar estadísticas como administrador",
+        "responses": {
+          "200": {
+            "description": "Incluye actividad de los últimos 30 días, zonas con accidentes, proporción de llegadas y error medio del tiempo estimado."
+          }
+        }
+      }
+    },
+    "/management/reports/": {
+      "get": {
+        "summary": "Consultar reportes para moderar",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/management/reports/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Consultar reporte y denuncias como administrador",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        }
+      }
+    },
+    "/management/reports/{id}/review/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Validar, editar o retirar reporte",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "decision"
+                ],
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "validate",
+                      "edit",
+                      "remove"
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/management/users/": {
+      "get": {
+        "summary": "Buscar cuentas como administrador",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/management/users/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "patch": {
+        "summary": "Cambiar estado de una cuenta ciclista",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "suspended",
+                      "terminated"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/favorites/": {
+      "get": {
+        "summary": "Listar rutas favoritas propias",
+        "responses": {
+          "200": {
+            "description": "Operación exitosa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "distance_m": {
+                        "type": "integer"
+                      },
+                      "origin_label": {
+                        "type": "string"
+                      },
+                      "destination_label": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/choices/": {
+      "get": {
+        "summary": "Reabrir alternativas privadas con métricas actualizadas",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "1,2,3"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alternativas ordenadas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ruta no disponible"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Point": {
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          }
+        }
+      },
+      "RouteRequest": {
+        "type": "object",
+        "required": [
+          "origin",
+          "destination"
+        ],
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "preference": {
+            "type": "string",
+            "enum": [
+              "safest",
+              "fastest",
+              "bikeways"
+            ]
+          },
+          "origin_label": {
+            "type": "string"
+          },
+          "destination_label": {
+            "type": "string"
+          },
+          "avoid_fast_roads": {
+            "type": "boolean"
+          },
+          "avoid_unpaved": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RouteHistory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "origin_label": {
+            "type": "string"
+          },
+          "destination_label": {
+            "type": "string"
+          },
+          "route_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Route": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "Feature"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "geometry": {
+            "type": "object"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "distance_m": {
+                "type": "integer"
+              },
+              "duration_s": {
+                "type": "integer"
+              },
+              "safety_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "bikeway_pct": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "is_favorite": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "FeatureCollection": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "FeatureCollection"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "RouteCollection": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "FeatureCollection"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Route"
+            }
+          }
+        }
+      },
+      "IncidentRequest": {
+        "type": "object",
+        "required": [
+          "type",
+          "geometry",
+          "properties"
+        ],
+        "properties": {
+          "type": {
+            "const": "Feature"
+          },
+          "geometry": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "Point"
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "properties": {
+            "type": "object",
+            "required": [
+              "type",
+              "severity",
+              "description"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 1000
+              }
+            }
+          },
+          "allow_duplicate": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

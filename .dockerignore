@@ -1,0 +1,16 @@
+**
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+backend/venv/
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.dpapi
+**/*.sqlite3
+**/*.pem
+**/*.dump
+backend/staticfiles/
+frontend/node_modules/
+frontend/dist/

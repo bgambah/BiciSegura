@@ -1,0 +1,58 @@
+
+services:
+  db:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  api:
+    build: ./backend
+    environment: &django_env
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: "${DB_USER:-postgres}"
+      DB_NAME: "${DB_NAME:-bicisegura_db}"
+      DB_PASSWORD: "${DB_PASSWORD:-bici_admin}"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,api"
+      FRONTEND_URL: "http://localhost:5173"
+      VALHALLA_ROUTE_URL: "${VALHALLA_ROUTE_URL-https://valhalla1.openstreetmap.de/route}"
+      EMAIL_BACKEND: "${EMAIL_BACKEND:-}"
+      EMAIL_HOST: "${EMAIL_HOST:-}"
+      EMAIL_PORT: "${EMAIL_PORT:-25}"
+      EMAIL_HOST_USER: "${EMAIL_HOST_USER:-}"
+      EMAIL_HOST_PASSWORD: "${EMAIL_HOST_PASSWORD:-}"
+      EMAIL_USE_TLS: "${EMAIL_USE_TLS:-False}"
+      DEFAULT_FROM_EMAIL: "${DEFAULT_FROM_EMAIL:-bicisegura@localhost}"
+    command: ["sh", "-ec", "python manage.py migrate --noinput && exec python manage.py runserver 0.0.0.0:8000 --noreload"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/api/health/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  frontend:
+    build: ./frontend
+    ports: ["127.0.0.1:5173:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      api:
+        condition: service_healthy
+  maintenance:
+    build: ./backend
+    environment: *django_env
+    command: ["sh", "/app/maintenance.sh"]
+    volumes:
+      - backups:/backups
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  backups:

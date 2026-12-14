@@ -10,10 +10,16 @@
       <template v-if="reg"><label>Nombre completo</label><input v-model="f.full_name" required /></template>
       <label>Correo electrónico</label><input v-model="f.email" type="email" placeholder="nombre@correo.com" required />
       <label>Contraseña</label><input v-model="f.password" type="password" minlength="8" required />
+      <details v-if="reg">
+        <summary>Aviso de privacidad</summary>
+        <p style="text-align:justify">BiciSegura trata tu nombre, correo, búsquedas, recorridos y reportes para gestionar tu cuenta, calcular rutas y alertarte sobre incidentes. Las direcciones y coordenadas se envían a proveedores cartográficos. Los demás ciclistas ven tus reportes sin tu nombre; la administración sí puede verlo para moderar. Puedes conocer, corregir y suprimir tus datos, y eliminar tu cuenta desde Perfil.</p>
+        <p><a href="/privacidad.html" target="_blank" rel="noopener" style="color:var(--acc)">Leer la política completa</a></p>
+      </details>
+      <label v-if="reg" class="row"><input v-model="f.privacy_accepted" style="width:auto" type="checkbox" required /> Acepto el aviso de privacidad</label>
       <p v-if="err" class="err">{{ err }}</p>
-      <button class="btn">{{ reg ? 'Crear cuenta' : 'Iniciar sesión' }}</button>
+      <button class="btn" :disabled="busy">{{ reg ? 'Crear cuenta' : 'Iniciar sesión' }}</button>
     </form>
-    <button type="button" class="btn ghost" @click="guest">Entrar sin iniciar sesión (solo pruebas)</button>
+    <RouterLink v-if="!reg" to="/recuperar" class="btn ghost">Olvidé mi contraseña</RouterLink>
   </div>
 </template>
 
@@ -22,26 +28,26 @@ import { ref } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 import { API } from '../lib/map'
+import { errMsg } from '../lib/api'
 
 const router = useRouter()
 const reg = ref(false)
-const err = ref('')
-const f = ref({ full_name: '', email: '', password: '' })
-
-function guest() {
-  localStorage.setItem('guest', '1')
-  router.push('/')
-}
+const err = ref(''), busy = ref(false)
+const f = ref({ full_name: '', email: '', password: '', privacy_accepted: false })
 
 async function send() {
+  busy.value = true
   err.value = ''
   try {
     if (reg.value) await axios.post(`${API}/auth/register/`, f.value)
     const { data } = await axios.post(`${API}/auth/login/`, { email: f.value.email, password: f.value.password })
     localStorage.setItem('token', data.access)
+    localStorage.setItem('refreshToken', data.refresh)
     router.push('/')
   } catch (e) {
-    err.value = JSON.stringify(e.response?.data || e.message)
+    err.value = errMsg(e)
+  } finally {
+    busy.value = false
   }
 }
 </script>

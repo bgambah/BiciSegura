@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 from django.contrib.gis.db import models
-from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.utils import timezone
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 
@@ -31,6 +30,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         SUSPENDED = 'suspended', 'Suspended'
         TERMINATED = 'terminated', 'Terminated'
         
+    class Fitness(models.TextChoices):
+        BEGINNER = 'beginner', 'Principiante'
+        INTERMEDIATE = 'intermediate', 'Intermedia'
+        ADVANCED = 'advanced', 'Avanzada'
+
     is_staff = models.BooleanField(default=False)
 
     objects = UserManager()
@@ -43,6 +47,13 @@ class User(AbstractBaseUser, PermissionsMixin):
     role = models.CharField(max_length=15, choices=Role.choices, default=Role.CYCLIST)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
     
+    bicycle_type = models.CharField(max_length=40, blank=True)
+    fitness_level = models.CharField(max_length=12, choices=Fitness.choices, blank=True)
+    route_preference = models.CharField(
+        max_length=8, choices=[('safest', 'Más segura'), ('fastest', 'Más rápida'), ('bikeways', 'Más ciclorrutas')],
+        default='safest',
+    )
+
     privacy_consent_at = models.DateTimeField(default=timezone.now)
     failed_login_attempts = models.SmallIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
@@ -52,6 +63,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['full_name']
+
+    @property
+    def is_active(self):
+        return self.status == self.Status.ACTIVE
 
     def __str__(self):
         return f"{self.full_name} ({self.role})"
@@ -90,6 +105,8 @@ class IncidentReport(models.Model):
     
     state = models.CharField(max_length=10, choices=State.choices, default=State.ACTIVE)
     
+    verified_at = models.DateTimeField(null=True, blank=True)
+    last_confirmed_at = models.DateTimeField(null=True, blank=True)
     confirmation_count = models.IntegerField(default=0)
     solved_count = models.IntegerField(default=0)
     current_weight = models.DecimalField(max_digits=6, decimal_places=4, default=1.0000)
@@ -101,9 +118,7 @@ class IncidentReport(models.Model):
         return f"{self.get_type_display()} - {self.state}"
 
 
-# ---------------------------------------------------------------------------
-# Rutas, recorridos, ciclorrutas y votos sobre reportes
-# ---------------------------------------------------------------------------
+
 from django.conf import settings
 
 
@@ -131,12 +146,26 @@ class ReportVote(models.Model):
 
 
 class Bikeway(models.Model):
-    """Tramo de ciclorruta (se carga con: python manage.py load_bikeways archivo.geojson)."""
+    
     name = models.CharField(max_length=150, blank=True)
-    path = models.LineStringField(srid=4326)
+    path = models.GeometryField(srid=4326)
 
     def __str__(self):
         return self.name or f'Ciclorruta {self.pk}'
+
+
+class RouteSearch(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='route_searches')
+    preference = models.CharField(max_length=8)
+    origin_label = models.CharField(max_length=180, blank=True)
+    destination_label = models.CharField(max_length=180, blank=True)
+    route_options = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class RevokedSession(models.Model):
+    key = models.CharField(max_length=32, primary_key=True)
+    expires_at = models.DateTimeField(db_index=True)
 
 
 class Route(models.Model):
@@ -144,15 +173,18 @@ class Route(models.Model):
         SAFEST = 'safest', 'Más segura'
         FASTEST = 'fastest', 'Más rápida'
         BIKEWAYS = 'bikeways', 'Más ciclorrutas'
+        OTHER = 'other', 'Alternativa'
 
     kind = models.CharField(max_length=8, choices=Kind.choices)
+    search = models.ForeignKey(RouteSearch, on_delete=models.SET_NULL, null=True, blank=True, related_name="routes")
     origin = models.PointField(srid=4326)
     destination = models.PointField(srid=4326)
     path = models.LineStringField(srid=4326)
     distance_m = models.IntegerField()
     duration_s = models.IntegerField()
+    is_favorite = models.BooleanField(default=False, db_default=False)
     safety_index = models.SmallIntegerField()   # 0 (peligrosa) a 100 (segura)
-    bikeway_pct = models.SmallIntegerField(default=0)
+    bikeway_pct = models.SmallIntegerField(null=True, default=None)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='routes')
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -171,11 +203,32 @@ class Trip(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     # Cronómetro: segundos en marcha ya cerrados (sin pausas) y desde cuándo corre el tramo activo
     accumulated_s = models.PositiveIntegerField(default=0)
+    planned_duration_s = models.PositiveIntegerField(null=True, blank=True)
+    arrived_at_destination = models.BooleanField(null=True, default=None)
     resumed_at = models.DateTimeField(null=True, blank=True)
+    route_options = models.JSONField(default=dict, blank=True)
 
     def elapsed_s(self, now=None):
-        """Segundos de recorrido sin contar las pausas."""
         total = self.accumulated_s
         if self.status == self.Status.ACTIVE:
             total += int(((now or timezone.now()) - (self.resumed_at or self.started_at)).total_seconds())
         return max(0, total)
+
+
+class ReportFlag(models.Model):
+    report = models.ForeignKey(IncidentReport, on_delete=models.CASCADE, related_name='flags')
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    reason = models.CharField(max_length=250)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['report', 'reporter'], name='one_flag_per_user_per_report')]
+
+
+class ReportSubmission(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='report_submissions')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'created_at'])]

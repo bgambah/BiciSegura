@@ -3,20 +3,29 @@
     <aside v-if="!$route.meta.bare" class="side">
       <header class="top">
         <!-- Logo: reemplaza el archivo frontend/public/logo.svg por el tuyo -->
-        <RouterLink to="/" class="logo"><img src="/logo.svg" alt="BiciSegura" /></RouterLink>
+        <RouterLink :to="tripPath || '/'" class="logo"><img src="/logo.svg" alt="BiciSegura" /></RouterLink>
       </header>
       <nav class="tabs">
-        <RouterLink v-for="t in tabs" :key="t.to" :to="t.to" :class="{ on: active(t) }"><span>{{ t.i }}</span>{{ t.l }}</RouterLink>
+        <RouterLink v-for="t in visibleTabs" :key="t.to" :to="t.to === '/' && tripPath ? tripPath : t.to" :class="{ on: active(t) }"><span>{{ t.i }}</span>{{ t.l }}</RouterLink>
       </nav>
     </aside>
-    <router-view />
+    <router-view v-slot="{ Component }">
+      <KeepAlive :include="keepTrip ? ['RecorridoView'] : []" :max="1">
+        <component :is="Component" :key="route.path" />
+      </KeepAlive>
+    </router-view>
   </div>
 </template>
 
 <script setup>
+import { computed, ref, watch } from 'vue'
+import { tripPath } from './lib/currentTrip'
+import { api } from './lib/api'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
+// Durante el reporte siguen activos el GPS, el cronómetro y el mapa del recorrido.
+const keepTrip = computed(() => route.path.startsWith('/recorrido/') || route.path === '/reportar')
 // m: otras rutas que también marcan la pestaña como activa
 const tabs = [
   { to: '/', i: '🧭', l: 'Rutas', m: ['/elegir', '/recorrido'] },
@@ -24,6 +33,21 @@ const tabs = [
   { to: '/reportar', i: '➕', l: 'Reportar' },
   { to: '/perfil', i: '👤', l: 'Perfil' }
 ]
+const administrator = ref(false)
+const visibleTabs = computed(() => administrator.value
+  ? [...tabs, { to: '/administracion', i: '⚙', l: 'Administración' }]
+  : tabs)
+watch(() => route.meta.bare, async (bare, _old, onCleanup) => {
+  if (bare || !localStorage.getItem('token')) { administrator.value = false; return }
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  try {
+    const { data } = await api.get('/auth/me/', { signal: request.signal })
+    administrator.value = data.role === 'administrator' || data.is_superuser
+  } catch {
+    if (!request.signal.aborted) administrator.value = false
+  }
+}, { immediate: true })
 const active = (t) => route.path === t.to || (t.m || []).some((p) => route.path.startsWith(p))
 </script>
 

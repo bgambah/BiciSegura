@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: bicisegura
+    runtime: docker
+    plan: free
+    branch: f-completas
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health/
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
